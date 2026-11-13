@@ -26,6 +26,7 @@ import {
   Edge,
   getChunderURIs,
   getRegionShortcode,
+  isValidEdge,
   Region,
   regionToEdge,
 } from './regions';
@@ -1321,7 +1322,12 @@ class Device extends EventEmitter {
   private _onSignalingConnected = (payload: Record<string, any>) => {
     this._isTransportErrorPublished = false;
     const region = getRegionShortcode(payload.region);
-    this._edge = payload.edge || regionToEdge[region as Region] || payload.region;
+    let edge = payload.edge;
+    if (edge && !isValidEdge(edge)) {
+      this._log.warn('Ignoring unsupported edge from the stream#connected event.');
+      edge = null;
+    }
+    this._edge = edge || regionToEdge[region as Region] || payload.region;
     this._region = region || payload.region;
     this._home = payload.home;
     this._publisher?.setHost(createEventGatewayURI(payload.home));
@@ -1345,7 +1351,8 @@ class Device extends EventEmitter {
       }
     }
 
-    const preferredURIs = this._getChunderws() || getChunderURIs(this._edge as Edge);
+    const preferredURIs = this._getChunderws()
+      || getChunderURIs(isValidEdge(this._edge) ? this._edge as Edge : undefined);
     if (preferredURIs.length > 0) {
       const [preferredURI] = preferredURIs;
       this._preferredURI = createSignalingEndpointURL(preferredURI);
@@ -2106,7 +2113,9 @@ namespace Device {
      * The edge value corresponds to the geographic location that the client
      * will use to connect to Twilio infrastructure. The default value is
      * "roaming" which automatically selects an edge based on the latency of the
-     * client relative to available edges.
+     * client relative to available edges. See {@link Edge} for the edge IDs.
+     * A value containing anything other than letters, digits and hyphens
+     * throws an `InvalidArgumentError`.
      */
     edge?: string[] | string;
 

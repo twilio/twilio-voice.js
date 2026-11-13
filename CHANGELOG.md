@@ -1,5 +1,15 @@
 :warning: **Important**: If you are upgrading to version 2.3.0 or later and have firewall rules or network configuration that blocks any unknown traffic by default, you need to update your configuration to allow connections to the new DNS names and IP addresses. Please refer to this [changelog](#230-january-23-2023) for more details.
 
+2.19.1 (In Progress)
+====================
+
+Changes
+-------
+
+- The `edge` option of `Device` and `PreflightTest` is now validated. A value containing anything other than letters, digits and hyphens now throws `InvalidArgumentError` from the `Device` constructor and `device.updateOptions()`, and fails a `PreflightTest` with that error. Such an edge or home region in the signaling server's `connected` message is no longer used to build the signaling or Insights host.
+
+- Added the `sao-paulo-ix` Interconnect edge to `Edge`.
+
 2.19.0 (November 12, 2026)
 ==========================
 

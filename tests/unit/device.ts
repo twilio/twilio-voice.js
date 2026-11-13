@@ -109,6 +109,20 @@ describe('Device', function() {
       });
     });
 
+    it('should throw InvalidArgumentError for an unsupported edge', () => {
+      PStream.resetHistory();
+      assert.throws(
+        () => new Device(token, { ...setupOptions, edge: 'a@b' }),
+        (error: any) => error.name === 'InvalidArgumentError',
+      );
+      sinon.assert.notCalled(PStream);
+    });
+
+    it('should accept a mixed-case edge as passed', () => {
+      device = new Device(token, { ...setupOptions, edge: 'Sao-Paulo-IX' });
+      assert.deepEqual(device['_chunderURIs'], ['wss://voice-js.Sao-Paulo-IX.twilio.com/signal']);
+    });
+
     it('should set preflight to false by default', () => {
       assert.equal(device['_options'].preflight, false);
     });
@@ -892,6 +906,12 @@ describe('Device', function() {
           assert.equal(Publisher.args[1][2].host, 'eventgw.foo.twilio.com');
         });
 
+        it('should re-initialize publisher with the default host if home is not a hostname label', () => {
+          pstream.emit('connected', { home: 'a@b'});
+          device.updateOptions({ appName: 'bar' });
+          assert.equal(Publisher.args[1][2].host, 'eventgw.twilio.com');
+        });
+
         it('should set up an audio helper', () => {
           const spy = device['_setupAudioHelper'] = sinon.spy(device['_setupAudioHelper']);
           device.updateOptions({});
@@ -944,6 +964,19 @@ describe('Device', function() {
             assert.throws(() => device.updateOptions({ edge: 123 as any }));
             device.updateOptions({ appName: 'foo' });
             assert.equal(device['_options'].appName, 'foo');
+          });
+
+          ['a/b', 'a@b', ['ashburn', 'a.b']].forEach((edge: any) => {
+            it(`should throw InvalidArgumentError without changing state for ${JSON.stringify(edge)}`, () => {
+              const options = device['_options'];
+              const chunderURIs = device['_chunderURIs'];
+              assert.throws(
+                () => device.updateOptions({ edge }),
+                (error: any) => error.name === 'InvalidArgumentError',
+              );
+              assert.strictEqual(device['_options'], options);
+              assert.strictEqual(device['_chunderURIs'], chunderURIs);
+            });
           });
         });
 
@@ -1136,6 +1169,41 @@ describe('Device', function() {
         it('should update the preferred uri from the first edge', () => {
           pstream.emit('connected', { region: 'EU_IRELAND', edge: [Edge.Dublin, Edge.Frankfurt] });
           assert.equal(device['_preferredURI'], ['wss://voice-js.dublin.twilio.com/signal']);
+        });
+
+        it('should use the default edge as the preferred uri if the payload has no edge or region', () => {
+          pstream.emit('connected', { region: 'EU_IRELAND', edge: Edge.Dublin });
+          pstream.emit('connected', {});
+          assert.equal(device['_preferredURI'], 'wss://voice-js.roaming.twilio.com/signal');
+        });
+
+        describe('when the edge is unsupported', () => {
+          let warnStub: sinon.SinonStub;
+
+          beforeEach(() => {
+            warnStub = device['_log'].warn = sinon.stub();
+          });
+
+          ['a@b', 'a.b', 'a:1', [Edge.Dublin, 'a@b'], {}].forEach((edge: any) => {
+            it(`should fall back to the region's edge for ${JSON.stringify(edge)}`, () => {
+              pstream.emit('connected', { region: 'EU_IRELAND', edge });
+              assert.equal(device.edge, Edge.Dublin);
+              assert.equal(device['_preferredURI'], 'wss://voice-js.dublin.twilio.com/signal');
+              sinon.assert.calledWith(warnStub, 'Ignoring unsupported edge from the stream#connected event.');
+            });
+          });
+
+          it('should use the default edge as the preferred uri if no valid edge is available', () => {
+            pstream.emit('connected', { region: 'EU_IRELAND', edge: Edge.Dublin });
+            pstream.emit('connected', { region: 'a@b', edge: 'a@b' });
+            assert.equal(device['_preferredURI'], 'wss://voice-js.roaming.twilio.com/signal');
+          });
+
+          it('should set the default insights host if home is unsupported', () => {
+            publisher.setHost = sinon.stub();
+            pstream.emit('connected', { region: 'EU_IRELAND', edge: 'a@b', home: 'a@b' });
+            sinon.assert.calledWithExactly(publisher.setHost, 'eventgw.twilio.com');
+          });
         });
 
         context('when chunderw is set', () => {
