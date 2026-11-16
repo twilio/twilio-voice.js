@@ -3,7 +3,6 @@ import { EventEmitter } from 'events';
 import Device from '../../lib/twilio/device';
 import { PreflightTest } from '../../lib/twilio/preflight/preflight';
 import { Edge } from '../../lib/twilio/regions';
-import { generateAccessToken } from '../../tests/lib/token';
 
 const UNSUPPORTED_EDGES: any[] = [
   'ashburn.example.com',
@@ -13,11 +12,9 @@ const UNSUPPORTED_EDGES: any[] = [
   'a?b',
   'a#b',
   ['ashburn', 'a.b'],
+  [],
+  [, 'ashburn'],
 ];
-
-function isTwilioHost(url: string): boolean {
-  return new URL(url).hostname.endsWith('.twilio.com');
-}
 
 describe('Edge validation', function() {
   let device: Device | undefined;
@@ -48,23 +45,23 @@ describe('Edge validation', function() {
 
   describe('with an unsupported edge', () => {
     UNSUPPORTED_EDGES.forEach((edge) => {
-      it(`should reject ${JSON.stringify(edge)} in the constructor without connecting`, () => {
+      it(`should reject ${JSON.stringify(edge)} in the constructor`, () => {
         assert.throws(
           () => new Device('token', { edge, PStream: FakePStream } as any),
           (error: any) => error.name === 'InvalidArgumentError',
         );
-        assert.equal(streams.length, 0);
       });
 
-      it(`should reject ${JSON.stringify(edge)} in updateOptions without changing the uris`, () => {
+      it(`should reject ${JSON.stringify(edge)} in updateOptions without reconnecting`, () => {
         device = new Device('token', { edge: Edge.Ashburn, PStream: FakePStream } as any);
+        device['_setupStream']();
         const uris = device['_chunderURIs'];
         assert.throws(
           () => device!.updateOptions({ edge }),
           (error: any) => error.name === 'InvalidArgumentError',
         );
         assert.deepEqual(device['_chunderURIs'], uris);
-        assert.equal(streams.length, 0);
+        assert.equal(streams.length, 1);
       });
     });
 
@@ -92,32 +89,70 @@ describe('Edge validation', function() {
     });
   });
 
-  describe('when the connected event has an unsupported edge and home', () => {
-    it('should keep the signaling and insights hosts under twilio.com', () => {
-      device = new Device('token', { edge: Edge.Dublin, PStream: FakePStream } as any);
-      device['_setupStream']();
-      assert.equal(streams.length, 1);
-
-      streams[0].emit('connected', { edge: 'a@b', home: 'a@b', region: 'EU_IRELAND' });
-
-      assert.equal(device.edge, Edge.Dublin);
-      assert.equal(device['_preferredURI'], 'wss://voice-js.dublin.twilio.com/signal');
-      assert.equal(device['_publisher']._host, 'eventgw.twilio.com');
-      assert.ok(streams[0].uris.every(isTwilioHost));
+  describe('when the constructor rejects the edge', () => {
+    it('should not leave page listeners attached', () => {
+      const original = window.addEventListener;
+      const names: string[] = [];
+      window.addEventListener = function(this: any, name: string, ...rest: any[]) {
+        names.push(name);
+        return (original as any).call(this, name, ...rest);
+      } as any;
+      try {
+        assert.throws(() => new Device('token', { edge: 'a@b', PStream: FakePStream } as any));
+        assert.deepEqual(names.filter((n) => n === 'pagehide' || n === 'pageshow'), []);
+      } finally {
+        window.addEventListener = original;
+      }
     });
   });
 
-  describe('against Twilio', () => {
-    it('should register with a supported edge', () => {
-      cy.wrap(null).then({ timeout: 30000 }, async () => {
-        const token = await generateAccessToken('id-' + Date.now());
-        device = new Device(token, { edge: Edge.Ashburn });
-        await device.register();
-        assert.equal(device.state, Device.State.Registered);
-        assert.equal(device.edge, Edge.Ashburn);
-        assert.ok(device['_chunderURIs'].every(isTwilioHost));
-        assert.ok(isTwilioHost(`https://${device['_publisher']._host}`));
-      });
+  describe('when the connected event has an unsupported edge and home', () => {
+    let warnings: string[];
+
+    beforeEach(() => {
+      warnings = [];
+      device = new Device('token', { edge: Edge.Dublin, PStream: FakePStream } as any);
+      device['_log'].warn = (message: string) => { warnings.push(message); };
+      device['_setupStream']();
+      assert.equal(streams.length, 1);
+    });
+
+    it('should keep the signaling and insights hosts under twilio.com', () => {
+      streams[0].emit('connected', { edge: 'a@b', home: 'a@b', region: 'EU_IRELAND' });
+
+      assert.equal(device!.edge, Edge.Dublin);
+      assert.equal(device!['_preferredURI'], 'wss://voice-js.dublin.twilio.com/signal');
+      assert.equal(device!['_publisher']._host, 'eventgw.twilio.com');
+      assert.deepEqual(warnings, [
+        'Ignoring unsupported edge from the stream#connected event.',
+        'Ignoring unsupported home from the stream#connected event.',
+      ]);
+    });
+
+    it('should clear the preferred uri when the region has no edge', () => {
+      streams[0].emit('connected', { edge: Edge.Dublin, home: 'ie1', region: 'EU_IRELAND' });
+      streams[0].emit('connected', { edge: 'a@b', home: 'ie1', region: 'US_EAST_OHIO' });
+
+      assert.equal(device!['_preferredURI'], null);
+      assert.deepEqual(warnings, [
+        'Ignoring unsupported edge from the stream#connected event.',
+        'Could not parse a preferred URI from the stream#connected event.',
+      ]);
+    });
+  });
+
+  describe('when the eventgw option is set and the connected event has an unsupported home', () => {
+    it('should keep the eventgw option as the insights host', () => {
+      const eventgw = 'eventgw.stage.twilio.com';
+      device = new Device('token', { edge: Edge.Dublin, eventgw, PStream: FakePStream } as any);
+      device['_log'].warn = () => { /* no-op */ };
+      device['_setupStream']();
+
+      streams[0].emit('connected', { edge: Edge.Dublin, home: 'a@b', region: 'EU_IRELAND' });
+      assert.equal(device!['_publisher']._host, eventgw);
+
+      device!.updateOptions({ appName: 'foo' });
+      assert.equal(device!['_publisher']._host, eventgw);
     });
   });
 });

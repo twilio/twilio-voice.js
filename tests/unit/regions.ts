@@ -98,6 +98,8 @@ describe('regions', () => {
           ['ashburn', ''],
           ['ashburn', 2],
           ['ashburn', null],
+          [],
+          [, 'ashburn'],
         ].forEach((edge: any) => {
           it(`should throw InvalidArgumentError for ${JSON.stringify(edge)}`, () => {
             assert.throws(() => getChunderURIs(edge), (error: any) => {
@@ -109,12 +111,6 @@ describe('regions', () => {
 
         it('should not echo the value in the error message', () => {
           assert.throws(() => getChunderURIs('a@b'), (error: any) => !error.message.includes('a@b'));
-        });
-      });
-
-      describe('for an empty array', () => {
-        it('should return no uris', () => {
-          assert.deepEqual(getChunderURIs([]), []);
         });
       });
 
@@ -162,7 +158,7 @@ describe('regions', () => {
       assert.equal(isValidEdge([Edge.Dublin, Edge.Frankfurt]), true);
     });
 
-    [undefined, null, '', 'a.b', 'a@b', 'a/b', 'US_EAST_OHIO', 2, {}, [Edge.Dublin, 'a@b']].forEach((value: any) => {
+    [undefined, null, '', 'a.b', 'a@b', 'a/b', 'US_EAST_OHIO', 2, {}, [Edge.Dublin, 'a@b'], [], [, Edge.Dublin]].forEach((value: any) => {
       it(`should reject ${JSON.stringify(value)}`, () => {
         assert.equal(isValidEdge(value), false);
       });

@@ -6,7 +6,7 @@
 Changes
 -------
 
-- The `edge` option of `Device` and `PreflightTest` is now validated. A value containing anything other than letters, digits and hyphens now throws `InvalidArgumentError` from the `Device` constructor and `device.updateOptions()`, and fails a `PreflightTest` with that error. Such an edge or home region in the signaling server's `connected` message is no longer used to build the signaling or Insights host.
+- The `edge` option of `Device` and `PreflightTest` is now validated. An empty array, or a value containing anything other than letters, digits and hyphens, now throws `InvalidArgumentError` from the `Device` constructor and `device.updateOptions()`, and fails a `PreflightTest` with that error. Such an edge or home region in the signaling server's `connected` message is no longer used to build the signaling or Insights host.
 
 - Added the `sao-paulo-ix` Interconnect edge to `Edge`.
 

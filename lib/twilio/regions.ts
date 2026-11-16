@@ -144,16 +144,18 @@ function createChunderEdgeURI(edge: string): string {
  * so it can only fill the one label it is interpolated into.
  * @private
  */
-function isHostLabel(value: any): boolean {
+export function isHostLabel(value: any): boolean {
   return typeof value === 'string' && /^[a-z0-9-]+$/i.test(value);
 }
 
 /**
- * Whether the value is a valid edge, or an array of them.
+ * Whether the value is a valid edge, or a non-empty array of them. Array.from
+ * turns holes in a sparse array into undefined, which `every` would skip.
  * @private
  */
 export function isValidEdge(value: any): boolean {
-  return (Array.isArray(value) ? value : [value]).every(isHostLabel);
+  const values = Array.isArray(value) ? Array.from(value) : [value];
+  return values.length > 0 && values.every(isHostLabel);
 }
 
 /**
@@ -194,7 +196,7 @@ export function getChunderURIs(edge?: string[] | string): string[] {
     const edgeParams = Array.isArray(edge) ? edge : [edge];
     if (!isValidEdge(edgeParams)) {
       throw new InvalidArgumentError(
-        'If `edge` is provided, each value must contain only letters, digits and hyphens.',
+        'If `edge` is provided, it must be non-empty and each value must contain only letters, digits and hyphens.',
       );
     }
     uris = edgeParams.map((param: Edge) => createChunderEdgeURI(param));

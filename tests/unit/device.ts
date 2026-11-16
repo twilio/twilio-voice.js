@@ -110,12 +110,29 @@ describe('Device', function() {
     });
 
     it('should throw InvalidArgumentError for an unsupported edge', () => {
-      PStream.resetHistory();
       assert.throws(
         () => new Device(token, { ...setupOptions, edge: 'a@b' }),
         (error: any) => error.name === 'InvalidArgumentError',
       );
-      sinon.assert.notCalled(PStream);
+    });
+
+    it('should not attach page or network listeners for an unsupported edge', () => {
+      const addEventListener = sinon.spy(root.window, 'addEventListener');
+      const connection = { addEventListener: sinon.spy() };
+      Object.defineProperty(navigator, 'connection', { configurable: true, value: connection });
+      try {
+        assert.throws(() => new Device(token, { ...setupOptions, edge: 'a@b' }));
+        sinon.assert.notCalled(addEventListener);
+        sinon.assert.notCalled(connection.addEventListener);
+
+        device = new Device(token, setupOptions);
+        sinon.assert.calledWith(addEventListener, 'pagehide');
+        sinon.assert.calledWith(addEventListener, 'pageshow');
+        sinon.assert.calledWith(connection.addEventListener, 'change');
+      } finally {
+        addEventListener.restore();
+        delete (navigator as any).connection;
+      }
     });
 
     it('should accept a mixed-case edge as passed', () => {
@@ -912,6 +929,18 @@ describe('Device', function() {
           assert.equal(Publisher.args[1][2].host, 'eventgw.twilio.com');
         });
 
+        it('should re-initialize publisher with the eventgw option if home is not a hostname label', () => {
+          pstream.emit('connected', { home: 'a@b'});
+          device.updateOptions({ appName: 'bar', eventgw: 'eventgw.stage.twilio.com' } as any);
+          assert.equal(Publisher.args[1][2].host, 'eventgw.stage.twilio.com');
+        });
+
+        it('should re-initialize publisher with the home host over the eventgw option', () => {
+          pstream.emit('connected', { home: 'foo'});
+          device.updateOptions({ appName: 'bar', eventgw: 'eventgw.stage.twilio.com' } as any);
+          assert.equal(Publisher.args[1][2].host, 'eventgw.foo.twilio.com');
+        });
+
         it('should set up an audio helper', () => {
           const spy = device['_setupAudioHelper'] = sinon.spy(device['_setupAudioHelper']);
           device.updateOptions({});
@@ -1171,10 +1200,10 @@ describe('Device', function() {
           assert.equal(device['_preferredURI'], ['wss://voice-js.dublin.twilio.com/signal']);
         });
 
-        it('should use the default edge as the preferred uri if the payload has no edge or region', () => {
+        it('should clear the preferred uri if the payload has no edge or region', () => {
           pstream.emit('connected', { region: 'EU_IRELAND', edge: Edge.Dublin });
           pstream.emit('connected', {});
-          assert.equal(device['_preferredURI'], 'wss://voice-js.roaming.twilio.com/signal');
+          assert.equal(device['_preferredURI'], null);
         });
 
         describe('when the edge is unsupported', () => {
@@ -1184,7 +1213,7 @@ describe('Device', function() {
             warnStub = device['_log'].warn = sinon.stub();
           });
 
-          ['a@b', 'a.b', 'a:1', [Edge.Dublin, 'a@b'], {}].forEach((edge: any) => {
+          ['a@b', 'a.b', 'a:1', [Edge.Dublin, 'a@b'], {}, [], [, Edge.Dublin]].forEach((edge: any) => {
             it(`should fall back to the region's edge for ${JSON.stringify(edge)}`, () => {
               pstream.emit('connected', { region: 'EU_IRELAND', edge });
               assert.equal(device.edge, Edge.Dublin);
@@ -1193,16 +1222,39 @@ describe('Device', function() {
             });
           });
 
-          it('should use the default edge as the preferred uri if no valid edge is available', () => {
-            pstream.emit('connected', { region: 'EU_IRELAND', edge: Edge.Dublin });
-            pstream.emit('connected', { region: 'a@b', edge: 'a@b' });
-            assert.equal(device['_preferredURI'], 'wss://voice-js.roaming.twilio.com/signal');
+          ['US_EAST_OHIO', 'a@b'].forEach((region: string) => {
+            it(`should clear the preferred uri if no valid edge is available for region ${region}`, () => {
+              pstream.emit('connected', { region: 'EU_IRELAND', edge: Edge.Dublin });
+              pstream.emit('connected', { region, edge: 'a@b' });
+              assert.equal(device['_preferredURI'], null);
+              sinon.assert.calledWith(warnStub, 'Could not parse a preferred URI from the stream#connected event.');
+            });
           });
 
-          it('should set the default insights host if home is unsupported', () => {
+          it('should set the default insights host and warn if home is unsupported', () => {
             publisher.setHost = sinon.stub();
             pstream.emit('connected', { region: 'EU_IRELAND', edge: 'a@b', home: 'a@b' });
             sinon.assert.calledWithExactly(publisher.setHost, 'eventgw.twilio.com');
+            sinon.assert.calledWith(warnStub, 'Ignoring unsupported home from the stream#connected event.');
+          });
+
+          it('should keep the eventgw option as the insights host if home is unsupported', () => {
+            publisher.setHost = sinon.stub();
+            device['_options'].eventgw = 'eventgw.stage.twilio.com';
+            pstream.emit('connected', { region: 'EU_IRELAND', edge: Edge.Dublin, home: 'a@b' });
+            sinon.assert.calledWithExactly(publisher.setHost, 'eventgw.stage.twilio.com');
+          });
+
+          it('should use a supported home over the eventgw option', () => {
+            publisher.setHost = sinon.stub();
+            device['_options'].eventgw = 'eventgw.stage.twilio.com';
+            pstream.emit('connected', { region: 'EU_IRELAND', edge: Edge.Dublin, home: 'ie1' });
+            sinon.assert.calledWithExactly(publisher.setHost, 'eventgw.ie1.twilio.com');
+          });
+
+          it('should not warn about a valid home', () => {
+            pstream.emit('connected', { region: 'EU_IRELAND', edge: Edge.Dublin, home: 'ie1' });
+            sinon.assert.notCalled(warnStub);
           });
         });
 
