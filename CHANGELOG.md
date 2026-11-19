@@ -3,10 +3,15 @@
 2.19.1 (In Progress)
 ====================
 
+Security Fix
+------------
+
+- Fixed a security vulnerability in the `edge` option ([GHSA LINK], [CVE-ID]). In versions 2.0.0 through 2.19.0, the SDK built the signaling and Insights hostnames from the `edge` value without validating it. A crafted value could make the SDK connect to a server outside Twilio's infrastructure, exposing the application's access token and potentially allowing unauthorized access to microphone audio. Your application is exposed if a value someone other than you can influence reaches the `edge` option of `new Device()`, `device.updateOptions()` or `PreflightTest`. Examples include a URL query parameter, a form field or other user input. If your application doesn't set `edge`, or sets it only to fixed values from the [list of edge locations](https://www.twilio.com/docs/global-infrastructure/edge-locations), it isn't exposed through this option. We still recommend that every application upgrade to 2.19.1.
+
+  The `edge` option is now validated. An empty array, or a value containing anything other than letters, digits and hyphens, now throws `InvalidArgumentError` from the `Device` constructor and `device.updateOptions()`, and fails a `PreflightTest` with that error. All documented edge locations, including Interconnect edges, are unaffected. If the edge or home region in the signaling server's `connected` message fails the same check, the SDK ignores it and uses the default host.
+
 Changes
 -------
-
-- The `edge` option of `Device` and `PreflightTest` is now validated. An empty array, or a value containing anything other than letters, digits and hyphens, now throws `InvalidArgumentError` from the `Device` constructor and `device.updateOptions()`, and fails a `PreflightTest` with that error. Such an edge or home region in the signaling server's `connected` message is no longer used to build the signaling or Insights host.
 
 - Added the `sao-paulo-ix` Interconnect edge to `Edge`.
 
