@@ -8,6 +8,8 @@ Bug Fixes
 
 - Fixed a cause of an [issue](https://github.com/twilio/twilio-voice.js/issues/494) where `tokenWillExpire` was sometimes not emitted for a token passed to `device.updateToken()`, so the token expired with error `20104`. A timer left over from an earlier token, after a signaling reconnect or an earlier `updateToken()` call, could emit a repeated `tokenWillExpire` and cancel the timer for the new token. A new timer now replaces any pending one, and `device.destroy()` clears it.
 
+- Fixed an issue where calling `device.updateToken()` during a call sent a signaling reconnect for that call although the signaling connection never dropped. Each update briefly interrupted incoming audio, and several updates in quick succession could fail the call with error `31000` while the other party stayed connected with no audio. This has happened since 2.1.0. A call now sends a signaling reconnect only after its signaling connection was lost, and only once each time, including when the token is updated while the call is reconnecting.
+
 2.19.1 (December 3, 2026)
 =========================
 
