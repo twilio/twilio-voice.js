@@ -1028,6 +1028,16 @@ describe('PreflightTest', () => {
       sinon.assert.calledWithExactly(onFailed, 'foo');
     });
 
+    it('should emit failed with InvalidArgumentError for an unsupported edge', async () => {
+      const onFailed = sinon.stub();
+      const preflight = new PreflightTest('foo', { ...options, deviceFactory: Device, edge: 'a@b' });
+      preflight.on('failed', onFailed);
+      await clock.tickAsync(1);
+      assert.equal(preflight.status, PreflightTest.Status.Failed);
+      sinon.assert.calledOnce(onFailed);
+      assert.equal(onFailed.args[0][0].name, 'InvalidArgumentError');
+    });
+
     it('should emit failed when test is stopped and destroy device', async () => {
       const onFailed = sinon.stub();
       const preflight = new PreflightTest('foo', options);
