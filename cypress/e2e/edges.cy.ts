@@ -39,6 +39,16 @@ describe('Edges', function() {
         }
       });
 
+      it('should only use twilio.com hosts', () => {
+        const isTwilioHost = (host: string) => host.endsWith('.twilio.com');
+        [device1, device2].forEach((device) => {
+          assert.ok(device['_chunderURIs'].every((uri: string) => isTwilioHost(new URL(uri).hostname)));
+          assert.ok(device['_preferredURI'], 'Expected a preferred URI after connecting');
+          assert.ok(isTwilioHost(new URL(device['_preferredURI']!).hostname));
+          assert.ok(isTwilioHost(device['_publisher']._host));
+        });
+      });
+
       describe('device 1 calls device 2', () => {
         let call1: Call;
         let call2: Call;
