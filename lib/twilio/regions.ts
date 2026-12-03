@@ -21,6 +21,7 @@ export enum Edge {
    */
   AshburnIx = 'ashburn-ix',
   SanJoseIx = 'san-jose-ix',
+  SaoPauloIx = 'sao-paulo-ix',
   LondonIx = 'london-ix',
   FrankfurtIx = 'frankfurt-ix',
   SingaporeIx = 'singapore-ix',
@@ -139,11 +140,31 @@ function createChunderEdgeURI(edge: string): string {
 }
 
 /**
- * String template for a region insights URI
+ * Whether the value is a single hostname label (letters, digits and hyphens),
+ * so it can only fill the one label it is interpolated into.
+ * @private
+ */
+export function isHostLabel(value: any): boolean {
+  return typeof value === 'string' && /^[a-z0-9-]+$/i.test(value);
+}
+
+/**
+ * Whether the value is a valid edge, or a non-empty array of them. Array.from
+ * turns holes in a sparse array into undefined, which `every` would skip.
+ * @private
+ */
+export function isValidEdge(value: any): boolean {
+  const values = Array.isArray(value) ? Array.from(value) : [value];
+  return values.length > 0 && values.every(isHostLabel);
+}
+
+/**
+ * String template for a region insights URI. A region that is not a hostname
+ * label falls back to the default event gateway.
  * @param region - The region.
  */
 export function createEventGatewayURI(region: string): string {
-  return region
+  return isHostLabel(region)
     ? `eventgw.${region}.twilio.com`
     : defaultEventGatewayURI;
 }
@@ -173,6 +194,11 @@ export function getChunderURIs(edge?: string[] | string): string[] {
 
   if (edge) {
     const edgeParams = Array.isArray(edge) ? edge : [edge];
+    if (!isValidEdge(edgeParams)) {
+      throw new InvalidArgumentError(
+        'If `edge` is provided, it must be non-empty and each value must contain only letters, digits and hyphens.',
+      );
+    }
     uris = edgeParams.map((param: Edge) => createChunderEdgeURI(param));
   } else {
     uris = [createChunderEdgeURI(defaultEdge)];
