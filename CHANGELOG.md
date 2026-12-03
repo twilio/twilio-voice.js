@@ -1,12 +1,29 @@
 :warning: **Important**: If you are upgrading to version 2.3.0 or later and have firewall rules or network configuration that blocks any unknown traffic by default, you need to update your configuration to allow connections to the new DNS names and IP addresses. Please refer to this [changelog](#230-january-23-2023) for more details.
 
-2.19.1 (In Progress)
+2.19.2 (In Progress)
 ====================
 
 Bug Fixes
 ---------
 
+- Fixed a cause of an [issue](https://github.com/twilio/twilio-voice.js/issues/494) where `tokenWillExpire` was sometimes not emitted for a token passed to `device.updateToken()`, so the token expired with error `20104`. A timer left over from an earlier token, after a signaling reconnect or an earlier `updateToken()` call, could emit a repeated `tokenWillExpire` and cancel the timer for the new token. A new timer now replaces any pending one, and `device.destroy()` clears it.
+
 - Fixed an issue where calling `device.updateToken()` during a call sent a signaling reconnect for that call although the signaling connection never dropped. Each update briefly interrupted incoming audio, and several updates in quick succession could fail the call with error `31000` while the other party stayed connected with no audio. This has happened since 2.1.0. A call now sends a signaling reconnect only after its signaling connection was lost, and only once each time, including when the token is updated while the call is reconnecting.
+
+2.19.1 (December 3, 2026)
+=========================
+
+Security Fix
+------------
+
+- Fixed a security vulnerability in the `edge` option ([GHSA-m386-v9h7-m598](https://github.com/twilio/twilio-voice.js/security/advisories/GHSA-m386-v9h7-m598)). In versions 2.0.0 through 2.19.0, the SDK built the signaling and Insights hostnames from the `edge` value without validating it. A crafted value could make the SDK connect to a server outside Twilio's infrastructure, exposing the application's access token and potentially allowing unauthorized access to microphone audio. Your application is exposed if a value someone other than you can influence reaches the `edge` option of `new Device()`, `device.updateOptions()` or `PreflightTest`. Examples include a URL query parameter, a form field or other user input. If your application doesn't set `edge`, or sets it only to fixed values from the [list of edge locations](https://www.twilio.com/docs/global-infrastructure/edge-locations), it isn't exposed through this option. We still recommend that every application upgrade to 2.19.1.
+
+  The `edge` option is now validated. An empty array, or a value containing anything other than letters, digits and hyphens, now throws `InvalidArgumentError` from the `Device` constructor and `device.updateOptions()`, and fails a `PreflightTest` with that error. All documented edge locations, including Interconnect edges, are unaffected. If the edge or home region in the signaling server's `connected` message fails the same check, the SDK ignores it and uses the default host.
+
+Changes
+-------
+
+- Added the `sao-paulo-ix` Interconnect edge to `Edge`.
 
 2.19.0 (November 12, 2026)
 ==========================

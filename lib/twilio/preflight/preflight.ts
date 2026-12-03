@@ -796,7 +796,8 @@ export namespace PreflightTest {
      * Specifies which Twilio Data Center to use when initiating the test call.
      * Please see this
      * [page](https://www.twilio.com/docs/voice/client/edges)
-     * for the list of available edges.
+     * for the list of available edges. A value containing anything other than
+     * letters, digits and hyphens fails the test with an `InvalidArgumentError`.
      * @default roaming
      */
     edge?: string;

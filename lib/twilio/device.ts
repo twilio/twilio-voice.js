@@ -26,6 +26,8 @@ import {
   Edge,
   getChunderURIs,
   getRegionShortcode,
+  isHostLabel,
+  isValidEdge,
   Region,
   regionToEdge,
 } from './regions';
@@ -543,10 +545,6 @@ class Device extends EventEmitter {
         || n.webkitConnection;
     }
 
-    if (this._networkInformation && typeof this._networkInformation.addEventListener === 'function') {
-      this._networkInformation.addEventListener('change', this._publishNetworkChange);
-    }
-
     Device._getOrCreateAudioContext();
 
     if (Device._audioContext) {
@@ -559,12 +557,17 @@ class Device extends EventEmitter {
     this._boundOnPageHide = this._onPageHide.bind(this);
     this._boundOnPageShow = this._onPageShow.bind(this);
 
+    // Attach listeners after updateOptions, which throws on invalid options.
+    this.updateOptions(options);
+
+    if (this._networkInformation && typeof this._networkInformation.addEventListener === 'function') {
+      this._networkInformation.addEventListener('change', this._publishNetworkChange);
+    }
+
     if (typeof window !== 'undefined' && window.addEventListener) {
       window.addEventListener('pagehide', this._boundOnPageHide);
       window.addEventListener('pageshow', this._boundOnPageShow);
     }
-
-    this.updateOptions(options);
   }
 
   /**
@@ -671,6 +674,7 @@ class Device extends EventEmitter {
 
     this.disconnectAll();
     this._stopRegistrationTimer();
+    this._stopTokenWillExpireTimer();
 
     this._destroyStream();
     this._destroyAudioHelper();
@@ -1320,10 +1324,22 @@ class Device extends EventEmitter {
   private _onSignalingConnected = (payload: Record<string, any>) => {
     this._isTransportErrorPublished = false;
     const region = getRegionShortcode(payload.region);
-    this._edge = payload.edge || regionToEdge[region as Region] || payload.region;
+    let edge = payload.edge;
+    if (edge && !isValidEdge(edge)) {
+      this._log.warn('Ignoring unsupported edge from the stream#connected event.');
+      edge = null;
+    }
+    this._edge = edge || regionToEdge[region as Region] || payload.region;
     this._region = region || payload.region;
     this._home = payload.home;
-    this._publisher?.setHost(createEventGatewayURI(payload.home));
+    const isUnsupportedHome = !!payload.home && !isHostLabel(payload.home);
+    if (isUnsupportedHome) {
+      this._log.warn('Ignoring unsupported home from the stream#connected event.');
+    }
+    // An unsupported home keeps the configured eventgw, if any.
+    this._publisher?.setHost(isUnsupportedHome && this._options.eventgw
+      ? this._options.eventgw
+      : createEventGatewayURI(payload.home));
 
     if (payload.token) {
       this._identity = payload.token.identity;
@@ -1333,22 +1349,24 @@ class Device extends EventEmitter {
       ) {
         const ttlMs: number = payload.token.ttl * 1000;
         const timeoutMs: number = Math.max(0, ttlMs - this._options.tokenRefreshMs);
+        this._stopTokenWillExpireTimer();
         this._tokenWillExpireTimeout = setTimeout(() => {
+          this._tokenWillExpireTimeout = null;
           this._log.debug('#tokenWillExpire');
           this.emit('tokenWillExpire', this);
-          if (this._tokenWillExpireTimeout) {
-            clearTimeout(this._tokenWillExpireTimeout);
-            this._tokenWillExpireTimeout = null;
-          }
         }, timeoutMs);
       }
     }
 
-    const preferredURIs = this._getChunderws() || getChunderURIs(this._edge as Edge);
+    // With no valid edge, clear the preferred URI so the next call's
+    // reconnects use the configured edges.
+    const preferredURIs = this._getChunderws()
+      || (isValidEdge(this._edge) ? getChunderURIs(this._edge as Edge) : []);
     if (preferredURIs.length > 0) {
       const [preferredURI] = preferredURIs;
       this._preferredURI = createSignalingEndpointURL(preferredURI);
     } else {
+      this._preferredURI = null;
       this._log.warn('Could not parse a preferred URI from the stream#connected event.');
     }
 
@@ -1692,7 +1710,8 @@ class Device extends EventEmitter {
       publisherOptions.host = this._options.eventgw;
     }
 
-    if (this._home) {
+    // An unsupported home keeps the configured eventgw, if any.
+    if (this._home && (isHostLabel(this._home) || !this._options.eventgw)) {
       publisherOptions.host = createEventGatewayURI(this._home);
     }
 
@@ -1789,6 +1808,16 @@ class Device extends EventEmitter {
   private _stopRegistrationTimer(): void {
     if (this._regTimer) {
       clearTimeout(this._regTimer);
+    }
+  }
+
+  /**
+   * Stop the tokenWillExpire timer if it is running.
+   */
+  private _stopTokenWillExpireTimer(): void {
+    if (this._tokenWillExpireTimeout) {
+      clearTimeout(this._tokenWillExpireTimeout);
+      this._tokenWillExpireTimeout = null;
     }
   }
 
@@ -1966,7 +1995,7 @@ namespace Device {
   export declare function registeredEvent(): void;
 
   /**
-   * Emitted when the {@link Device}'s token is about to expire. Use DeviceOptions.refreshTokenMs
+   * Emitted when the {@link Device}'s token is about to expire. Use DeviceOptions.tokenRefreshMs
    * to set a custom warning time. Default is 10000 (10 seconds) prior to the token expiring.
    * @event
    * @param device
@@ -2105,7 +2134,9 @@ namespace Device {
      * The edge value corresponds to the geographic location that the client
      * will use to connect to Twilio infrastructure. The default value is
      * "roaming" which automatically selects an edge based on the latency of the
-     * client relative to available edges.
+     * client relative to available edges. See {@link Edge} for the edge IDs.
+     * An empty array, or a value containing anything other than letters, digits
+     * and hyphens, throws an `InvalidArgumentError`.
      */
     edge?: string[] | string;
 

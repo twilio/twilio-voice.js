@@ -7,6 +7,7 @@ import {
   Edge,
   getChunderURIs,
   getRegionShortcode,
+  isValidEdge,
   Region,
   regionShortcodes,
 } from '../../lib/twilio/regions';
@@ -22,6 +23,12 @@ describe('regions', () => {
     Object.values(Region).concat(['foo', 'bar'] as any).forEach((home: any) => {
       it(`should set event gateway uri to eventgw.${home}.twilio.com when home is set to '${home}'`, () => {
         assert.equal(createEventGatewayURI(home), `eventgw.${home}.twilio.com`);
+      });
+    });
+
+    ['us1.example.com', 'a/b', 'a@b', 'a:1', 'a?b', 'a#b', 'us1 ', {}, ['us1']].forEach((home: any) => {
+      it(`should set event gateway uri to eventgw.twilio.com if home is not a hostname label: ${JSON.stringify(home)}`, () => {
+        assert.equal(createEventGatewayURI(home), 'eventgw.twilio.com');
       });
     });
   });
@@ -68,6 +75,45 @@ describe('regions', () => {
         });
       });
 
+      describe('for mixed-case edges', () => {
+        it('should keep the value as passed', () => {
+          assert.deepEqual(getChunderURIs('Ashburn'), ['voice-js.Ashburn.twilio.com']);
+          assert.deepEqual(getChunderURIs(['SAO-PAULO-IX']), ['voice-js.SAO-PAULO-IX.twilio.com']);
+        });
+      });
+
+      describe('for edges that are not a hostname label', () => {
+        [
+          'ashburn.example.com',
+          'a.b',
+          'a/b',
+          'a:1',
+          'a@b',
+          'a?b',
+          'a#b',
+          'a%40b',
+          'a_b',
+          'ashburn ',
+          ['ashburn', 'a.b'],
+          ['ashburn', ''],
+          ['ashburn', 2],
+          ['ashburn', null],
+          [],
+          [, 'ashburn'],
+        ].forEach((edge: any) => {
+          it(`should throw InvalidArgumentError for ${JSON.stringify(edge)}`, () => {
+            assert.throws(() => getChunderURIs(edge), (error: any) => {
+              return error.name === 'InvalidArgumentError'
+                && /only letters, digits and hyphens/.test(error.message);
+            });
+          });
+        });
+
+        it('should not echo the value in the error message', () => {
+          assert.throws(() => getChunderURIs('a@b'), (error: any) => !error.message.includes('a@b'));
+        });
+      });
+
       describe('for default (roaming) edge', () => {
         it('should transform the uri properly', () => {
           const uris = getChunderURIs('roaming');
@@ -91,6 +137,30 @@ describe('regions', () => {
         it('should not throw if roaming is provided as a string', () => {
           assert(getChunderURIs('roaming'));
         });
+      });
+    });
+  });
+
+  describe('isValidEdge', () => {
+    it('should accept every Edge value, in any case', () => {
+      Object.values(Edge).forEach((edge) => {
+        assert.equal(isValidEdge(edge), true);
+        assert.equal(isValidEdge(edge.toUpperCase()), true);
+      });
+    });
+
+    it('should accept an unlisted hostname label', () => {
+      assert.equal(isValidEdge('foo'), true);
+      assert.equal(isValidEdge('us1'), true);
+    });
+
+    it('should accept an array of hostname labels', () => {
+      assert.equal(isValidEdge([Edge.Dublin, Edge.Frankfurt]), true);
+    });
+
+    [undefined, null, '', 'a.b', 'a@b', 'a/b', 'US_EAST_OHIO', 2, {}, [Edge.Dublin, 'a@b'], [], [, Edge.Dublin]].forEach((value: any) => {
+      it(`should reject ${JSON.stringify(value)}`, () => {
+        assert.equal(isValidEdge(value), false);
       });
     });
   });
