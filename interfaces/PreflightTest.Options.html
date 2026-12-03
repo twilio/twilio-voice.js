@@ -13,7 +13,8 @@ from most to least preferred.</p>
 </div></div></section><section class="tsd-panel tsd-member"><h3 class="tsd-anchor-link" id="edge"><code class="tsd-tag">Optional</code><span>edge</span><a href="#edge" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3><div class="tsd-signature"><span class="tsd-kind-property">edge</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div><div class="tsd-comment tsd-typography"><p>Specifies which Twilio Data Center to use when initiating the test call.
 Please see this
 <a href="https://www.twilio.com/docs/voice/client/edges">page</a>
-for the list of available edges.</p>
+for the list of available edges. A value containing anything other than
+letters, digits and hyphens fails the test with an <code>InvalidArgumentError</code>.</p>
 </div><div class="tsd-comment tsd-typography"><div class="tsd-tag-default"><h4 class="tsd-anchor-link" id="default-1">Default<a href="#default-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="ts"><span class="hl-0">roaming</span>
 </code><button type="button">Copy</button></pre>
 
