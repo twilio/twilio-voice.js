@@ -4,7 +4,7 @@
 // between tests because a stall often begins in an earlier one.
 
 const BUFFER_LIMIT = 500;
-const LEVELS = ['debug', 'log', 'info', 'warn', 'error'] as const;
+const LEVELS = ['log', 'info', 'warn', 'error'] as const;
 
 const buffer: string[] = [];
 
