@@ -4,7 +4,7 @@
 // between tests because a stall often begins in an earlier one.
 
 const BUFFER_LIMIT = 500;
-const LEVELS = ['log', 'info', 'warn', 'error'] as const;
+const LEVELS = ['debug', 'log', 'info', 'warn', 'error'] as const;
 
 const buffer: string[] = [];
 
@@ -19,17 +19,19 @@ const format = (arg: any): string => {
   }
 };
 
-Cypress.on('window:before:load', (win: any) => {
-  LEVELS.forEach((level) => {
-    const original = win.console[level].bind(win.console);
-    win.console[level] = (...args: any[]) => {
-      original(...args);
-      buffer.push(`${new Date().toISOString()} [${level}] ${args.map(format).join(' ')}`);
-      if (buffer.length > BUFFER_LIMIT) {
-        buffer.shift();
-      }
-    };
-  });
+// The spec never calls cy.visit, so the SDK runs in this window, not in an app
+// window that window:before:load would hand us. Patch it before the spec loads.
+LEVELS.forEach((level) => {
+  const original = console[level].bind(console);
+  console[level] = (...args: any[]) => {
+    original(...args);
+    // CI logs are public, and the signaling debug log carries the access token.
+    const line = args.map(format).join(' ').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<redacted jwt>');
+    buffer.push(`${new Date().toISOString()} [${level}] ${line}`);
+    if (buffer.length > BUFFER_LIMIT) {
+      buffer.shift();
+    }
+  };
 });
 
 afterEach(function(this: Mocha.Context) {
