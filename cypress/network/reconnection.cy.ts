@@ -11,6 +11,7 @@ const EVENT_TIMEOUT = 20000;
 // only checks at the end of an ICE cycle, and Chrome needs ~30s more to
 // declare one failed. 60s left no margin.
 const RTP_TIMEOUT = 120000;
+const MEDIA_FLOW_TIME = 5000;
 const SUITE_TIMEOUT = 300000;
 const USE_CASE_TIMEOUT = 180000;
 
@@ -192,8 +193,12 @@ describe('Reconnection', function() {
 
       it('should trigger reconnected', async () => {
         await runDockerCommand('unblockMediaPorts');
-        await waitFor(bindTestPerCall((call: Call) => expectEvent('reconnected', call)
-        .then(() => assert(call.status() === Call.State.Open))), EVENT_TIMEOUT);
+        // Both legs must reconnect and carry media before the next block. The
+        // media edge hangs up after 62s with no RTP or RTCP on its internal
+        // leg, which would otherwise beat the SDK's 53405 in the last test.
+        await waitFor(Promise.all([call1, call2].map((call: Call) => expectEvent('reconnected', call)
+        .then(() => assert(call.status() === Call.State.Open)))), EVENT_TIMEOUT);
+        await new Promise((resolve) => setTimeout(resolve, MEDIA_FLOW_TIME));
       });
 
       // Firefox only allows reconnection once as it doesn't update iceConnectionState
@@ -206,25 +211,12 @@ describe('Reconnection', function() {
         });
       }
 
-      // About 32s after media stops, the gateway hangs up a call without an
-      // error (seen in CI, reason unproven). That can beat the SDK's give-up at
-      // the first ICE cycle end after 30s, so a leg ends on 53405 or that hangup.
-      // 'When network disconnects' still covers the give-up's 53405.
-      it('should disconnect call with error 53405 or a gateway hangup', async () => {
-        const unexpected: string[] = [];
-        [call1, call2].forEach((call) => {
-          call.on('error', (error) => {
-            if (error.code !== 53405) {
-              unexpected.push(`error ${error.code}`);
-            }
-          });
-          call.on('transportClose', () => unexpected.push('transportClose'));
-        });
-        const disconnected = Promise.all([call1, call2].map((call) => expectEvent('disconnect', call)));
+      it('should disconnect call with error 53405', async () => {
         await runDockerCommand('blockMediaPorts');
-        await waitFor(disconnected, RTP_TIMEOUT);
-        [call1, call2].forEach((call) => assert.equal(call.status(), Call.State.Closed));
-        assert.deepEqual(unexpected, []);
+        await waitFor(bindTestPerCall((call: Call) => Promise.all([
+          expectEvent('disconnect', call),
+          new Promise<void>((resolve) => call.on('error', (error) => error.code === 53405 && resolve())),
+        ]).then(() =>  assert(call.status() === Call.State.Closed))), RTP_TIMEOUT);
       });
     });
   });
