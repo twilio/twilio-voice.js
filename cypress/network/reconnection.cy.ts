@@ -187,17 +187,21 @@ describe('Reconnection', function() {
 
       it('should trigger reconnecting', async () => {
         await runDockerCommand('blockMediaPorts');
-        await waitFor(bindTestPerCall((call: Call) => expectEvent('reconnecting', call)
-          .then(() => assert(call.status() === Call.State.Reconnecting))), EVENT_TIMEOUT);
+        // Wait for both legs, or one may still be open at the unblock and never
+        // emit the reconnected the next test waits for.
+        await waitFor(Promise.all([call1, call2].map((call: Call) => expectEvent('reconnecting', call)
+          .then(() => assert(call.status() === Call.State.Reconnecting)))), EVENT_TIMEOUT);
       });
 
       it('should trigger reconnected', async () => {
-        await runDockerCommand('unblockMediaPorts');
         // Both legs must reconnect and carry media before the next block. The
         // media edge hangs up after 62s with no RTP or RTCP on its internal
         // leg, which would otherwise beat the SDK's 53405 in the last test.
-        await waitFor(Promise.all([call1, call2].map((call: Call) => expectEvent('reconnected', call)
+        // Listen first: a leg can reconnect before the unblock command returns.
+        const reconnected = waitFor(Promise.all([call1, call2].map((call: Call) => expectEvent('reconnected', call)
         .then(() => assert(call.status() === Call.State.Open)))), EVENT_TIMEOUT);
+        await runDockerCommand('unblockMediaPorts');
+        await reconnected;
         await new Promise((resolve) => setTimeout(resolve, MEDIA_FLOW_TIME));
       });
 
