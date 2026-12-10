@@ -12,6 +12,9 @@ const EVENT_TIMEOUT = 20000;
 // declare one failed. 60s left no margin.
 const RTP_TIMEOUT = 120000;
 const MEDIA_FLOW_TIME = 5000;
+// In CI a leg's ICE restarts come about 15s apart, and the slower leg can
+// miss the first restart after media is unblocked.
+const RECONNECT_TIMEOUT = 40000;
 const SUITE_TIMEOUT = 300000;
 const USE_CASE_TIMEOUT = 180000;
 
@@ -199,9 +202,8 @@ describe('Reconnection', function() {
         // leg, which would otherwise beat the SDK's 53405 in the last test.
         // Listen first: a leg can reconnect before the unblock command returns.
         const reconnected = waitFor(Promise.all([call1, call2].map((call: Call) => expectEvent('reconnected', call)
-        .then(() => assert(call.status() === Call.State.Open)))), EVENT_TIMEOUT);
-        await runDockerCommand('unblockMediaPorts');
-        await reconnected;
+        .then(() => assert(call.status() === Call.State.Open)))), RECONNECT_TIMEOUT);
+        await Promise.all([runDockerCommand('unblockMediaPorts'), reconnected]);
         await new Promise((resolve) => setTimeout(resolve, MEDIA_FLOW_TIME));
       });
 
