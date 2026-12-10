@@ -336,7 +336,7 @@ class AudioHelper extends EventEmitter {
       navigator.permissions.query({ name: 'microphone' }).then((microphonePermissionStatus) => {
         if (microphonePermissionStatus.state !== 'granted') {
           const handleStateChange = () => {
-            this._updateAvailableDevices();
+            this._refreshAvailableDevices();
             this._stopMicrophonePermissionListener();
           };
           microphonePermissionStatus.addEventListener('change', handleStateChange);
@@ -537,7 +537,7 @@ class AudioHelper extends EventEmitter {
    */
   _unbind(): void {
     if (this._mediaDevices?.removeEventListener) {
-      this._mediaDevices.removeEventListener('devicechange', this._updateAvailableDevices);
+      this._mediaDevices.removeEventListener('devicechange', this._refreshAvailableDevices);
     }
   }
 
@@ -550,26 +550,31 @@ class AudioHelper extends EventEmitter {
       return Promise.reject('Enumeration not supported');
     }
 
-    return this._enumerateDevices().then((devices: MediaDeviceInfo[]) => {
-      this._updateDevices(devices.filter((d: MediaDeviceInfo) => d.kind === 'audiooutput'),
-        this.availableOutputDevices,
-        this._removeLostOutput);
+    return this._enumerateDevices().then(this._setAvailableDevices);
+  }
 
-      this._updateDevices(devices.filter((d: MediaDeviceInfo) => d.kind === 'audioinput'),
-        this.availableInputDevices,
-        this._removeLostInput);
+  /**
+   * Update the available input and output devices from an enumeration
+   */
+  private _setAvailableDevices = (devices: MediaDeviceInfo[]): void => {
+    this._updateDevices(devices.filter((d: MediaDeviceInfo) => d.kind === 'audiooutput'),
+      this.availableOutputDevices,
+      this._removeLostOutput);
 
-      const defaultDevice = this.availableOutputDevices.get('default')
-        || Array.from(this.availableOutputDevices.values())[0];
+    this._updateDevices(devices.filter((d: MediaDeviceInfo) => d.kind === 'audioinput'),
+      this.availableInputDevices,
+      this._removeLostInput);
 
-      [this.speakerDevices, this.ringtoneDevices].forEach(outputDevices => {
-        if (!outputDevices.get().size && this.availableOutputDevices.size && this.isOutputSelectionSupported) {
-          outputDevices.set(defaultDevice.deviceId)
-            .catch((reason) => {
-              this._log.warn(`Unable to set audio output devices. ${reason}`);
-            });
-        }
-      });
+    const defaultDevice = this.availableOutputDevices.get('default')
+      || Array.from(this.availableOutputDevices.values())[0];
+
+    [this.speakerDevices, this.ringtoneDevices].forEach(outputDevices => {
+      if (!outputDevices.get().size && this.availableOutputDevices.size && this.isOutputSelectionSupported) {
+        outputDevices.set(defaultDevice.deviceId)
+          .catch((reason) => {
+            this._log.warn(`Unable to set audio output devices. ${reason}`);
+          });
+      }
     });
   }
 
@@ -878,10 +883,11 @@ class AudioHelper extends EventEmitter {
     }
 
     if (this._mediaDevices.addEventListener) {
-      this._mediaDevices.addEventListener('devicechange', this._updateAvailableDevices);
+      this._mediaDevices.addEventListener('devicechange', this._refreshAvailableDevices);
     }
 
-    this._updateAvailableDevices().then(() => {
+    this._enumerateDevices().then((devices: MediaDeviceInfo[]) => {
+      this._setAvailableDevices(devices);
       if (!this.isOutputSelectionSupported) { return; }
 
       Promise.all([
@@ -890,7 +896,7 @@ class AudioHelper extends EventEmitter {
       ]).catch(reason => {
         this._log.warn(`Warning: Unable to set audio output devices. ${reason}`);
       });
-    });
+    }, this._warnEnumerateError);
   }
 
   /**
@@ -922,6 +928,24 @@ class AudioHelper extends EventEmitter {
   }
 
   /**
+   * Update the available devices on a device or permission change. This logs only an enumeration
+   * failure, so an error thrown while applying the devices, such as by a deviceChange listener, still surfaces.
+   */
+  private _refreshAvailableDevices = (): void => {
+    if (!this._mediaDevices || !this._enumerateDevices) {
+      return;
+    }
+    this._enumerateDevices().then(this._setAvailableDevices, this._warnEnumerateError);
+  }
+
+  /**
+   * Log an enumerateDevices failure; the next device change enumerates again.
+   */
+  private _warnEnumerateError = (error: any): void => {
+    this._log.warn('Unable to enumerate devices', error);
+  }
+
+  /**
    * Remove an input device from inputs
    * @param lostDevice
    * @returns Whether the device was active
@@ -940,7 +964,9 @@ class AudioHelper extends EventEmitter {
       || Array.from(this.availableInputDevices.values())[0];
 
     if (defaultDevice) {
-      this.setInputDevice(defaultDevice.deviceId);
+      this.setInputDevice(defaultDevice.deviceId).catch(error => {
+        this._log.warn('Unable to set the input device after losing the active input device', error);
+      });
     }
 
     return true;
@@ -1126,7 +1152,9 @@ class AudioHelper extends EventEmitter {
         // but it won't actually update the stream. We need to update the stream in a different
         // execution context (setTimeout) to properly update the stream.
         setTimeout(() => {
-          this._setInputDevice(defaultId, true);
+          this._setInputDevice(defaultId, true).catch(error => {
+            this._log.warn('Unable to refresh the default input device after a device change', error);
+          });
         }, 0);
       }
       this._log.debug('#deviceChange', lostActiveDevices);

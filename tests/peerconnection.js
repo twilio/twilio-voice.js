@@ -149,6 +149,29 @@ describe('PeerConnection', () => {
     });
   });
 
+  context('PeerConnection.prototype._onInputDevicesChanged', () => {
+    const METHOD = PeerConnection.prototype._onInputDevicesChanged;
+    const EXPECTED_ERROR = new Error('foobar');
+
+    let context = null;
+
+    beforeEach(() => {
+      context = {
+        stream: { getAudioTracks: () => [{ readyState: 'ended' }] },
+        _log: log,
+        _shouldManageStream: true,
+        openDefaultDeviceWithConstraints: sinon.stub().returns(Promise.reject(EXPECTED_ERROR)),
+      };
+    });
+
+    it('Should log a failure to reopen the lost default input', async () => {
+      METHOD.call(context);
+      await new Promise(resolve => setTimeout(resolve));
+      sinon.assert.calledOnceWithExactly(context.openDefaultDeviceWithConstraints, { audio: true });
+      sinon.assert.calledOnceWithExactly(log.warn, sinon.match.string, EXPECTED_ERROR);
+    });
+  });
+
   context('PeerConnection.prototype.setInputTracksFromStream', () => {
     const METHOD = PeerConnection.prototype.setInputTracksFromStream;
     const INPUT_TRACK_FROM_STATE = 'setInputTracksFromStream';

@@ -6,6 +6,8 @@
 Bug Fixes
 ---------
 
+- Fixed an [issue](https://github.com/twilio/twilio-voice.js/issues/460) where the SDK's own input device recovery after a device change could raise unhandled promise rejections that the application could not catch, such as `InvalidArgumentError: Device not found: default` or a `getUserMedia` error like `NotReadableError`. These appeared when a microphone was unplugged or replugged, including during a call. A failed recovery is now logged as a warning instead. Thanks @ifabijanovic for reporting this.
+
 - Fixed a cause of an [issue](https://github.com/twilio/twilio-voice.js/issues/494) where `tokenWillExpire` was sometimes not emitted for a token passed to `device.updateToken()`, so the token expired with error `20104`. A timer left over from an earlier token, after a signaling reconnect or an earlier `updateToken()` call, could emit a repeated `tokenWillExpire` and cancel the timer for the new token. A new timer now replaces any pending one, and `device.destroy()` clears it.
 
 - Fixed an issue where calling `device.updateToken()` during a call sent a signaling reconnect for that call although the signaling connection never dropped. Each update briefly interrupted incoming audio, and several updates in quick succession could fail the call with error `31000` while the other party stayed connected with no audio. This has happened since 2.1.0. A call now sends a signaling reconnect only after its signaling connection was lost, and only once each time, including when the token is updated while the call is reconnecting.

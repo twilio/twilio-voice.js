@@ -384,7 +384,9 @@ PeerConnection.prototype._onInputDevicesChanged = function() {
   // We only want to act if we manage the stream in PeerConnection (It was created
   // here, rather than passed in.)
   if (activeInputWasLost && this._shouldManageStream) {
-    this.openDefaultDeviceWithConstraints({ audio: true });
+    this.openDefaultDeviceWithConstraints({ audio: true }).catch(error => {
+      this._log.warn('Unable to reopen the default input device after losing the active input', error);
+    });
   }
 };
 
