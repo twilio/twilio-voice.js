@@ -8,9 +8,13 @@ type CB = any;
 
 const EVENT_TIMEOUT = 20000;
 // The SDK stops retrying ICE after BACKOFF_CONFIG.max (30s in call.ts), but
-// only checks at the end of an ICE cycle, and Chrome needs ~30s more to
-// declare one failed. 60s left no margin.
+// only checks at the end of an ICE cycle, which can come 15s or more after a
+// restart. 60s left no margin.
 const RTP_TIMEOUT = 120000;
+const MEDIA_FLOW_TIME = 5000;
+// In CI a leg's ICE restarts come about 15s apart, and the slower leg can
+// miss the first restart after media is unblocked.
+const RECONNECT_TIMEOUT = 40000;
 const SUITE_TIMEOUT = 300000;
 const USE_CASE_TIMEOUT = 180000;
 
@@ -185,15 +189,22 @@ describe('Reconnection', function() {
       });
 
       it('should trigger reconnecting', async () => {
-        await runDockerCommand('blockMediaPorts');
-        await waitFor(bindTestPerCall((call: Call) => expectEvent('reconnecting', call)
-          .then(() => assert(call.status() === Call.State.Reconnecting))), EVENT_TIMEOUT);
+        // Wait for both legs, or one may still be open at the unblock and never
+        // emit the reconnected the next test waits for.
+        const reconnecting = waitFor(Promise.all([call1, call2].map((call: Call) => expectEvent('reconnecting', call)
+          .then(() => assert(call.status() === Call.State.Reconnecting)))), EVENT_TIMEOUT);
+        await Promise.all([runDockerCommand('blockMediaPorts'), reconnecting]);
       });
 
       it('should trigger reconnected', async () => {
-        await runDockerCommand('unblockMediaPorts');
-        await waitFor(bindTestPerCall((call: Call) => expectEvent('reconnected', call)
-        .then(() => assert(call.status() === Call.State.Open))), EVENT_TIMEOUT);
+        // Both legs must reconnect and carry media before the next block. The
+        // media edge hangs up after 62s with no RTP or RTCP on its internal
+        // leg, which would otherwise beat the SDK's 53405 in the last test.
+        // Listen first: a leg can reconnect before the unblock command returns.
+        const reconnected = waitFor(Promise.all([call1, call2].map((call: Call) => expectEvent('reconnected', call)
+        .then(() => assert(call.status() === Call.State.Open)))), RECONNECT_TIMEOUT);
+        await Promise.all([runDockerCommand('unblockMediaPorts'), reconnected]);
+        await new Promise((resolve) => setTimeout(resolve, MEDIA_FLOW_TIME));
       });
 
       // Firefox only allows reconnection once as it doesn't update iceConnectionState
