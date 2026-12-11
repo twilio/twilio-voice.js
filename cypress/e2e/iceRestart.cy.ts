@@ -70,6 +70,12 @@ describe('ICE restart', function() {
     };
     const errors: number[] = [];
     device1.on('error', (error: any) => errors.push(error.code));
+    const startIceRestartTimeout = mediaHandler._startIceRestartTimeout;
+    let restartTimeouts = 0;
+    mediaHandler._startIceRestartTimeout = function() {
+      restartTimeouts++;
+      return startIceRestartTimeout.apply(this, arguments);
+    };
 
     mediaHandler.iceRestart();
     mediaHandler.iceRestart();
@@ -79,6 +85,21 @@ describe('ICE restart', function() {
     assert.deepStrictEqual(gatheringFailures, []);
     assert.deepStrictEqual(errors, []);
     assert.strictEqual(call1.status(), Call.State.Open);
+    // ICE stayed connected, so the answer ended the restart without a new timeout.
+    assert.strictEqual(restartTimeouts, 1);
+    assert.strictEqual(mediaHandler._isIceRestarting, false);
+  });
+
+  // A reconnect's backoff can fire after the call closed. The restart then armed
+  // its timeout, which on Chrome later reported a media failure for the closed call.
+  it('should not restart ICE after the call closes', async () => {
+    const mediaHandler = (call1 as any)._mediaHandler;
+    const failures: string[] = [];
+    mediaHandler.onfailed = (message: string) => failures.push(message);
+    call1.disconnect();
+    mediaHandler.iceRestart();
+    await new Promise(resolve => setTimeout(resolve, 16000));
+    assert.deepStrictEqual(failures, []);
   });
 
   it('should send a new reinvite once a restart whose reinvite was lost times out', async () => {

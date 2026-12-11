@@ -919,6 +919,10 @@ PeerConnection.prototype._setupRTCIceTransportListener = function() {
  * @private
  */
 PeerConnection.prototype.iceRestart = function() {
+  // The Call's reconnect backoff can fire after the call closed.
+  if (this.status === 'closed') {
+    return;
+  }
   // One restart at a time. A restart offer set right after another, before it is
   // answered, can make Chrome and Safari report gathering complete before its
   // candidates, which reads as a gathering failure and restarts again, in a loop.
@@ -952,8 +956,14 @@ PeerConnection.prototype.iceRestart = function() {
       const sdp = this._maybeSetIceAggressiveNomination(payload.sdp);
       this._answerSdp = sdp;
       if (this.status !== 'closed') {
-        // Give the connectivity checks the full timeout from the answer.
-        this._startIceRestartTimeout();
+        // ICE that reconnected before the answer ends the restart now. Otherwise,
+        // give the connectivity checks the full timeout from the answer.
+        if (this._iceState === 'connected') {
+          this._stopIceRestartTimeout();
+          this._isIceRestartPending = false;
+        } else {
+          this._startIceRestartTimeout();
+        }
         this.version.processAnswer(this.codecPreferences, sdp, null, err => {
           const message = err && err.message ? err.message : err;
           this._log.error(`Failed to process answer during ICE Restart. Error: ${message}`);

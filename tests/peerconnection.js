@@ -1032,6 +1032,14 @@ describe('PeerConnection', () => {
       sinon.assert.calledOnce(context._startIceRestartTimeout);
     });
 
+    it('Should not restart once closed', () => {
+      context.status = 'closed';
+      toTest();
+      assert(!context._isIceRestarting);
+      sinon.assert.notCalled(context._startIceRestartTimeout);
+      sinon.assert.notCalled(version.createOffer);
+    });
+
     it('Should not restart while a restart is in progress, and keep the request', () => {
       toTest();
       toTest();
@@ -1055,6 +1063,19 @@ describe('PeerConnection', () => {
       toTest();
       context._onAnswerOrRinging({ sdp: SDP });
       sinon.assert.calledTwice(context._startIceRestartTimeout);
+      sinon.assert.calledOnce(version.processAnswer);
+    });
+
+    it('Should end the restart when ICE reconnected before the answer arrives', () => {
+      context._maybeSetIceAggressiveNomination = sdp => sdp;
+      toTest();
+      context._iceState = 'connected';
+      context._isIceRestartPending = true;
+      context._onAnswerOrRinging({ sdp: SDP });
+      sinon.assert.calledOnce(context._startIceRestartTimeout);
+      sinon.assert.calledOnce(context._stopIceRestartTimeout);
+      assert(!context._isIceRestartPending);
+      assert(!context._isIceRestarting);
       sinon.assert.calledOnce(version.processAnswer);
     });
 
