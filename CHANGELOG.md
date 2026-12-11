@@ -14,7 +14,7 @@ Bug Fixes
 
 - Fixed an issue where no call could start under WebRTC redirection layers such as Citrix HDX, which return no transceivers right after the local track is added. Since 2.15.0, the SDK applied `codecPreferences` to the first transceiver and threw a `TypeError` before the call was placed. When no transceiver is available, the SDK now orders the codecs in the local SDP instead.
 
-- Fixed an issue where a call reconnecting its media could send dozens of ICE restart reinvites in about a second. Twilio then rate limited them with error `31206` and closed the signaling connection, which unregistered the `Device`, and the call failed with error `53405`. This happened when a second ICE restart started before the first was answered: Chrome reports ICE gathering as complete before the new candidates arrive, which the SDK read as a gathering failure, so it restarted again. The SDK now runs one ICE restart at a time, and ends a restart that has not connected within 15 seconds so that the next one can start.
+- Fixed an issue where a call reconnecting its media could send dozens of ICE restart reinvites in about a second. Twilio then rate limited them with error `31206` and closed the signaling connection, which unregistered the `Device`, and the call failed with error `53405`. This happened when a second ICE restart started before the first was answered: Chrome and Safari report ICE gathering as complete before the new candidates arrive, which the SDK read as a gathering failure, so it restarted again. The SDK now runs one ICE restart at a time, and ends a restart that has not connected within 15 seconds so that the next one can start.
 
 2.19.1 (December 3, 2026)
 =========================

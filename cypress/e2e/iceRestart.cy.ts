@@ -51,9 +51,9 @@ describe('ICE restart', function() {
   });
 
   // A second restart right after the first, before its answer, used to loop:
-  // Chrome reported gathering complete before the new candidates, which read as
-  // a gathering failure, until the server rate limited the reinvites and closed
-  // signaling.
+  // Chrome and Safari reported gathering complete before the new candidates,
+  // which read as a gathering failure, until the server rate limited the
+  // reinvites and closed signaling.
   it('should send one reinvite for two back-to-back ICE restarts', async () => {
     const mediaHandler = (call1 as any)._mediaHandler;
     const reinvite = mediaHandler.pstream.reinvite;

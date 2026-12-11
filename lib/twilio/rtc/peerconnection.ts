@@ -920,8 +920,8 @@ PeerConnection.prototype._setupRTCIceTransportListener = function() {
  */
 PeerConnection.prototype.iceRestart = function() {
   // One restart at a time. A restart offer set right after another, before it is
-  // answered, can make Chrome report gathering complete before its candidates,
-  // which reads as a gathering failure and restarts again, in a loop.
+  // answered, can make Chrome and Safari report gathering complete before its
+  // candidates, which reads as a gathering failure and restarts again, in a loop.
   if (this._isIceRestarting) {
     this._log.info('ICE restart already in progress');
     this._isIceRestartPending = true;
