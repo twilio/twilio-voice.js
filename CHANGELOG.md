@@ -6,11 +6,9 @@
 Bug Fixes
 ---------
 
-- Fixed an [issue](https://github.com/twilio/twilio-voice.js/issues/464) where overlapping speaker device changes during a call, such as calling `speakerDevices.set()` twice in quick succession, could fail with `TypeError: Cannot read properties of undefined (reading 'audio')` or play the call's audio twice through the same device. Changes are now applied one at a time. Thanks @ifabijanovic for reporting this.
+- Fixed an [issue](https://github.com/twilio/twilio-voice.js/issues/464) where overlapping speaker device changes during a call, such as calling `speakerDevices.set()` twice in quick succession, could fail with `TypeError: Cannot read properties of undefined (reading 'audio')` or play the call's audio twice through the same device. Changes are now applied one at a time. A single change that removed two speakers, including the one playing the call's audio, could also leave the audio playing on a removed speaker. Thanks @ifabijanovic for reporting this.
 
 - Fixed an issue where the Promise returned by `speakerDevices.set()` never settled when it was called before an outgoing call's audio arrived, or when a remote `AudioProcessor` failed to create its processed stream.
-
-- Fixed an issue where a speaker device change that removed both the speaker playing the call's audio and the next speaker in use could leave the call's audio playing on that removed speaker, alongside the selected one.
 
 - Fixed a cause of an [issue](https://github.com/twilio/twilio-voice.js/issues/494) where `tokenWillExpire` was sometimes not emitted for a token passed to `device.updateToken()`, so the token expired with error `20104`. A timer left over from an earlier token, after a signaling reconnect or an earlier `updateToken()` call, could emit a repeated `tokenWillExpire` and cancel the timer for the new token. A new timer now replaces any pending one, and `device.destroy()` clears it.
 
