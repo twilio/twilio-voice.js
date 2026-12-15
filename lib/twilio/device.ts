@@ -436,10 +436,10 @@ class Device extends EventEmitter {
   private _regTimer: NodeJS.Timeout | null = null;
 
   /**
-   * Boolean representing whether or not the {@link Device} was registered when
-   * receiving a signaling `offline`. Determines if the {@link Device} attempts
-   * a `re-register` once signaling is re-established when receiving a
-   * `connected` event from the stream.
+   * Whether the {@link Device} lost its registration to a signaling `offline`
+   * and has not called `register()` or `unregister()` since. Determines if the
+   * {@link Device} attempts a `re-register` once signaling is re-established
+   * when receiving a `connected` event from the stream.
    */
   private _shouldReRegister: boolean = false;
 
@@ -810,6 +810,8 @@ class Device extends EventEmitter {
     });
     await this._sendPresence(false);
     await streamOfflinePromise;
+    // The `offline` above set the flag while the Device was still registered.
+    this._shouldReRegister = false;
   }
 
   /**
@@ -1292,8 +1294,9 @@ class Device extends EventEmitter {
   /**
    * Called on the window's `pageshow` event. When the page is restored from the
    * back/forward cache (`event.persisted === true`), re-register if the
-   * {@link Device} was registered before entering the cache. A previously
-   * destroyed or unregistered {@link Device} is left untouched.
+   * {@link Device} was registered, or lost its registration to a signaling drop,
+   * before entering the cache. A previously destroyed or unregistered
+   * {@link Device} is left untouched.
    */
   private _onPageShow(event?: PageTransitionEvent): void {
     if (!event || !event.persisted) {
@@ -1507,7 +1510,11 @@ class Device extends EventEmitter {
     // A tick landing before the server validates the token earns a 31204.
     this._stopRegistrationTimer();
 
-    this._shouldReRegister = this.state !== Device.State.Unregistered;
+    // A reconnect socket that closes before the server's `connected` emits
+    // `offline` again; keep the re-register owed from the first drop.
+    if (this.state !== Device.State.Unregistered) {
+      this._shouldReRegister = true;
+    }
 
     this._setState(Device.State.Unregistered);
   }

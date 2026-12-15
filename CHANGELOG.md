@@ -14,6 +14,8 @@ Bug Fixes
 
 - Fixed an issue where no call could start under WebRTC redirection layers such as Citrix HDX, which return no transceivers right after the local track is added. Since 2.15.0, the SDK applied `codecPreferences` to the first transceiver and threw a `TypeError` before the call was placed. When no transceiver is available, the SDK now orders the codecs in the local SDP instead.
 
+- Fixed an [issue](https://github.com/twilio/twilio-voice.js/issues/496) where a registered `Device` stayed `unregistered` and missed incoming calls after signaling reconnected, if the first reconnect attempt also dropped or the page entered the back/forward cache while signaling was down. A `Device` unregistered with `device.unregister()` also no longer registers again after `device.updateToken()` or a signaling reconnect. Thanks @jingerso for reporting this and proposing the fix.
+
 2.19.1 (December 3, 2026)
 =========================
 
