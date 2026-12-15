@@ -237,4 +237,17 @@ describe('Overlapping output device updates', function() {
     assert.deepStrictEqual(created, [BROKEN_OUTPUT_ID, FAKE_OUTPUT_IDS[1]]);
     await assertNoUnhandledRejection();
   });
+
+  it('should move the call audio to a speaker that is still selected when one set drops two', async () => {
+    const { answer, device1, mediaHandler } = await placeCall();
+    await answer();
+    // Two steps, so the output after the main one is the one dropped next.
+    await within('the second speaker', device1.audio!.speakerDevices.set([START_OUTPUT_ID, FAKE_OUTPUT_IDS[0]]), 10000);
+    await within('the third speaker', device1.audio!.speakerDevices.set([START_OUTPUT_ID].concat(FAKE_OUTPUT_IDS)), 10000);
+    assert.deepStrictEqual(Array.from(mediaHandler.outputs.keys()), [START_OUTPUT_ID].concat(FAKE_OUTPUT_IDS));
+
+    await within('the speaker update', device1.audio!.speakerDevices.set(FAKE_OUTPUT_IDS[1]), 10000);
+    assertPlayingOn(mediaHandler, FAKE_OUTPUT_IDS[1]);
+    await assertNoUnhandledRejection();
+  });
 });
