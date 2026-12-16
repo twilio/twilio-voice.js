@@ -13,6 +13,7 @@ import RTCPC from './rtcpc';
 import { setIceAggressiveNomination } from './sdp';
 
 const ICE_GATHERING_TIMEOUT = 15000;
+const ICE_RESTART_TIMEOUT = 15000;
 const ICE_GATHERING_FAIL_NONE = 'none';
 const ICE_GATHERING_FAIL_TIMEOUT = 'timeout';
 const INITIAL_ICE_CONNECTION_STATE = 'new';
@@ -82,6 +83,9 @@ function PeerConnection(audioHelper, pstream, options) {
   this._hasIceCandidates = false;
   this._hasIceGatheringFailures = false;
   this._iceGatheringTimeoutId = null;
+  this._iceRestartTimeoutId = null;
+  this._isIceRestarting = false;
+  this._isIceRestartPending = false;
   this._masterAudio = null;
   this._masterAudioDeviceId = null;
   this._mediaStreamSource = null;
@@ -417,6 +421,11 @@ PeerConnection.prototype._onMediaConnectionStateChange = function(newState) {
         this.onconnected(message);
       }
       this._stopIceGatheringTimeout();
+      // A restart still waiting for its answer ends on the answer or its timeout.
+      if (!this._isIceRestarting) {
+        this._stopIceRestartTimeout();
+        this._isIceRestartPending = false;
+      }
       this._hasIceGatheringFailures = false;
       break;
     case 'disconnected':
@@ -458,6 +467,40 @@ PeerConnection.prototype._startIceGatheringTimeout = function startIceGatheringT
  */
 PeerConnection.prototype._stopIceGatheringTimeout = function stopIceGatheringTimeout() {
   clearInterval(this._iceGatheringTimeoutId);
+};
+
+/**
+ * End an ICE restart that has not connected in time. This also frees a restart
+ * whose answer never came, for example when its reinvite could not be sent.
+ */
+PeerConnection.prototype._startIceRestartTimeout = function startIceRestartTimeout() {
+  this._stopIceRestartTimeout();
+  this._iceRestartTimeoutId = setTimeout(() => {
+    const isPending = this._isIceRestartPending;
+    this._isIceRestarting = false;
+    this._isIceRestartPending = false;
+    // ICE can stay connected through a restart, with no new "connected" state.
+    const pc = this.version && this.version.pc;
+    if (pc && (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed')) {
+      return;
+    }
+    // Other browsers keep a stale ICE state after a restart, which can't tell a
+    // failed restart from a working one, so only run a restart asked for meanwhile.
+    if (!util.isChrome(window, window.navigator)) {
+      if (isPending) {
+        this.iceRestart();
+      }
+      return;
+    }
+    this._removeReconnectionListeners();
+    const message = 'ICE restart did not connect in time.';
+    this._log.warn(message);
+    this.onfailed(message);
+  }, ICE_RESTART_TIMEOUT);
+};
+
+PeerConnection.prototype._stopIceRestartTimeout = function stopIceRestartTimeout() {
+  clearTimeout(this._iceRestartTimeoutId);
 };
 
 PeerConnection.prototype._updateAudioOutputs = function updateAudioOutputs() {
@@ -876,6 +919,24 @@ PeerConnection.prototype._setupRTCIceTransportListener = function() {
  * @private
  */
 PeerConnection.prototype.iceRestart = function() {
+  // The Call's reconnect backoff can fire after the call closed.
+  if (this.status === 'closed') {
+    return;
+  }
+  // One restart at a time. A restart offer set right after another, before it is
+  // answered, can make Chrome and Safari report gathering complete before its
+  // candidates, which reads as a gathering failure and restarts again, in a loop.
+  if (this._isIceRestarting) {
+    this._log.info('ICE restart already in progress');
+    this._isIceRestartPending = true;
+    return;
+  }
+  this._isIceRestarting = true;
+  this._isIceRestartPending = false;
+  // This restart replaces the last one's offer, so stop waiting for its answer.
+  this._removeReconnectionListeners();
+  this._startIceRestartTimeout();
+
   this._log.info('Attempting to restart ICE...');
   this._hasIceCandidates = false;
   this.version.createOffer(this.options.maxAverageBitrate, { iceRestart: true }).then(() => {
@@ -883,6 +944,7 @@ PeerConnection.prototype.iceRestart = function() {
 
     this._onAnswerOrRinging = payload => {
       this._removeReconnectionListeners();
+      this._isIceRestarting = false;
 
       if (!payload.sdp || this.version.pc.signalingState !== 'have-local-offer') {
         const message = 'Invalid state or param during ICE Restart:'
@@ -894,6 +956,14 @@ PeerConnection.prototype.iceRestart = function() {
       const sdp = this._maybeSetIceAggressiveNomination(payload.sdp);
       this._answerSdp = sdp;
       if (this.status !== 'closed') {
+        // ICE that reconnected before the answer ends the restart now. Otherwise,
+        // give the connectivity checks the full timeout from the answer.
+        if (this._iceState === 'connected') {
+          this._stopIceRestartTimeout();
+          this._isIceRestartPending = false;
+        } else {
+          this._startIceRestartTimeout();
+        }
         this.version.processAnswer(this.codecPreferences, sdp, null, err => {
           const message = err && err.message ? err.message : err;
           this._log.error(`Failed to process answer during ICE Restart. Error: ${message}`);
@@ -904,6 +974,7 @@ PeerConnection.prototype.iceRestart = function() {
     this._onHangup = () => {
       this._log.info('Received hangup during ICE Restart');
       this._removeReconnectionListeners();
+      this._isIceRestarting = false;
     };
 
     this.pstream.on('answer', this._onAnswerOrRinging);
@@ -913,6 +984,8 @@ PeerConnection.prototype.iceRestart = function() {
   }).catch((err) => {
     const message = err && err.message ? err.message : err;
     this._log.error(`Failed to createOffer during ICE Restart. Error: ${message}`);
+    this._isIceRestarting = false;
+    this._stopIceRestartTimeout();
     // CreateOffer failures doesn't transition ice state to failed
     // We need trigger it so it can be picked up by retries
     this.onfailed(message);
@@ -1034,6 +1107,7 @@ PeerConnection.prototype.close = function() {
   this.stream = null;
   this._removeReconnectionListeners();
   this._stopIceGatheringTimeout();
+  this._stopIceRestartTimeout();
   this._audioHelper._destroyRemoteProcessedStream();
   this._audioProcessorEventObserver.removeListener('add', this._onAudioProcessorAdded);
   this._audioProcessorEventObserver.removeListener('remove', this._onAudioProcessorRemoved);

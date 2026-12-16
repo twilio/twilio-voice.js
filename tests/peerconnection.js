@@ -2,6 +2,7 @@ const sinon = require('sinon');
 const assert = require('assert');
 const PeerConnection = require('./../lib/twilio/rtc/peerconnection').default;
 const Deferred = require('./../lib/twilio/deferred').default;
+const util = require('./../lib/twilio/util');
 
 const root = global;
 
@@ -414,6 +415,7 @@ describe('PeerConnection', () => {
         _removeAudioOutputs: sinon.stub(),
         _shouldManaageStream: true,
         _stopIceGatheringTimeout: sinon.stub(),
+        _stopIceRestartTimeout: sinon.stub(),
         _stopStream: sinon.stub(),
         _mediaStreamSource: {
           disconnect: sinon.stub()
@@ -513,6 +515,7 @@ describe('PeerConnection', () => {
       assert(context._audioProcessorEventObserver.removeListener.calledWithExactly('remove', context._onAudioProcessorRemoved));
       assert(context.mute.calledWithExactly(false));
       assert(context._removeReconnectionListeners.calledOnce);
+      sinon.assert.calledOnce(context._stopIceRestartTimeout);
       assert(pc.close.calledOnce);
       assert(pc.close.calledWithExactly());
       assert(context.onclose.calledOnce);
@@ -942,7 +945,10 @@ describe('PeerConnection', () => {
         onerror: sinon.stub(),
         options,
         pstream,
+        _isIceRestarting: false,
         _removeReconnectionListeners: sinon.stub(),
+        _startIceRestartTimeout: sinon.stub(),
+        _stopIceRestartTimeout: sinon.stub(),
         version
       };
       toTest = METHOD.bind(context);
@@ -1019,6 +1025,201 @@ describe('PeerConnection', () => {
         sinon.assert.calledWith(context._maybeSetIceAggressiveNomination, 'bar');
         assert.equal(context._answerSdp, sdp);
       });
+    });
+
+    it('Should start the restart timeout', () => {
+      toTest();
+      sinon.assert.calledOnce(context._startIceRestartTimeout);
+    });
+
+    it('Should not restart once closed', () => {
+      context.status = 'closed';
+      toTest();
+      assert(!context._isIceRestarting);
+      sinon.assert.notCalled(context._startIceRestartTimeout);
+      sinon.assert.notCalled(version.createOffer);
+    });
+
+    it('Should not restart while a restart is in progress, and keep the request', () => {
+      toTest();
+      toTest();
+      assert(context._isIceRestartPending);
+      return wait().then(() => {
+        sinon.assert.calledOnce(version.createOffer);
+        sinon.assert.calledOnce(pstream.reinvite);
+        sinon.assert.calledOnce(context._startIceRestartTimeout);
+      });
+    });
+
+    it('Should drop the last restart\'s listeners and pending request when it starts', () => {
+      context._isIceRestartPending = true;
+      toTest();
+      assert(!context._isIceRestartPending);
+      sinon.assert.callOrder(context._removeReconnectionListeners, version.createOffer);
+    });
+
+    it('Should restart the restart timeout when the answer arrives', () => {
+      context._maybeSetIceAggressiveNomination = sdp => sdp;
+      toTest();
+      context._onAnswerOrRinging({ sdp: SDP });
+      sinon.assert.calledTwice(context._startIceRestartTimeout);
+      sinon.assert.calledOnce(version.processAnswer);
+    });
+
+    it('Should end the restart when ICE reconnected before the answer arrives', () => {
+      context._maybeSetIceAggressiveNomination = sdp => sdp;
+      toTest();
+      context._iceState = 'connected';
+      context._isIceRestartPending = true;
+      context._onAnswerOrRinging({ sdp: SDP });
+      sinon.assert.calledOnce(context._startIceRestartTimeout);
+      sinon.assert.calledOnce(context._stopIceRestartTimeout);
+      assert(!context._isIceRestartPending);
+      assert(!context._isIceRestarting);
+      sinon.assert.calledOnce(version.processAnswer);
+    });
+
+    it('Should restart again once the answer arrives', () => {
+      context._maybeSetIceAggressiveNomination = sdp => sdp;
+      toTest();
+      context._onAnswerOrRinging({ sdp: SDP });
+      toTest();
+      return wait().then(() => {
+        sinon.assert.calledTwice(version.createOffer);
+      });
+    });
+
+    it('Should restart again once an invalid answer arrives', () => {
+      toTest();
+      context._onAnswerOrRinging({});
+      toTest();
+      return wait().then(() => {
+        sinon.assert.calledTwice(version.createOffer);
+      });
+    });
+
+    it('Should restart again after a hangup during the restart', () => {
+      toTest();
+      context._onHangup();
+      toTest();
+      return wait().then(() => {
+        sinon.assert.calledTwice(version.createOffer);
+      });
+    });
+
+    it('Should allow a restart and stop the restart timeout when createOffer fails', () => {
+      version.createOffer = sinon.stub().returns(Promise.reject('foo'));
+      context.onfailed = sinon.stub().callsFake(() => assert(!context._isIceRestarting));
+      toTest();
+      return wait().then(() => {
+        sinon.assert.calledOnce(context.onfailed);
+        sinon.assert.calledOnce(context._stopIceRestartTimeout);
+      });
+    });
+  });
+
+  context('PeerConnection.prototype._startIceRestartTimeout', () => {
+    const METHOD = PeerConnection.prototype._startIceRestartTimeout;
+
+    let clock;
+    let context;
+    let isChrome;
+    let toTest;
+
+    beforeEach(() => {
+      clock = sinon.useFakeTimers(Date.now());
+      isChrome = sinon.stub(util, 'isChrome').returns(true);
+      context = {
+        _isIceRestarting: true,
+        _isIceRestartPending: false,
+        _iceRestartTimeoutId: null,
+        _log: log,
+        _removeReconnectionListeners: sinon.stub(),
+        iceRestart: sinon.stub(),
+        _stopIceRestartTimeout: PeerConnection.prototype._stopIceRestartTimeout,
+        onfailed: sinon.stub(),
+        version: { pc: { iceConnectionState: 'checking' } },
+      };
+      toTest = METHOD.bind(context);
+    });
+
+    afterEach(() => {
+      clock.restore();
+      isChrome.restore();
+    });
+
+    it('Should end the ICE cycle and free the restart after 15s', () => {
+      toTest();
+      clock.tick(15001);
+      sinon.assert.calledOnceWithExactly(context.onfailed, 'ICE restart did not connect in time.');
+      sinon.assert.calledOnce(context._removeReconnectionListeners);
+      assert(!context._isIceRestarting);
+    });
+
+    it('Should leave a pending restart to the ICE cycle on Chrome', () => {
+      context._isIceRestartPending = true;
+      toTest();
+      clock.tick(15001);
+      sinon.assert.calledOnce(context.onfailed);
+      sinon.assert.notCalled(context.iceRestart);
+      assert(!context._isIceRestartPending);
+    });
+
+    it('Should not end the ICE cycle in less than 15s', () => {
+      toTest();
+      clock.tick(14999);
+      sinon.assert.notCalled(context.onfailed);
+      assert(context._isIceRestarting);
+    });
+
+    it('Should only free the restart when ICE is connected', () => {
+      context.version.pc.iceConnectionState = 'connected';
+      context._isIceRestartPending = true;
+      toTest();
+      clock.tick(15001);
+      sinon.assert.notCalled(context.onfailed);
+      sinon.assert.notCalled(context.iceRestart);
+      sinon.assert.notCalled(context._removeReconnectionListeners);
+      assert(!context._isIceRestarting);
+      assert(!context._isIceRestartPending);
+    });
+
+    it('Should only free the restart on browsers other than Chrome', () => {
+      isChrome.returns(false);
+      toTest();
+      clock.tick(15001);
+      sinon.assert.notCalled(context.onfailed);
+      sinon.assert.notCalled(context.iceRestart);
+      sinon.assert.notCalled(context._removeReconnectionListeners);
+      assert(!context._isIceRestarting);
+    });
+
+    it('Should run a pending restart on browsers other than Chrome', () => {
+      isChrome.returns(false);
+      context._isIceRestartPending = true;
+      context.iceRestart.callsFake(() => assert(!context._isIceRestarting));
+      toTest();
+      clock.tick(15001);
+      sinon.assert.notCalled(context.onfailed);
+      sinon.assert.calledOnce(context.iceRestart);
+      assert(!context._isIceRestartPending);
+    });
+
+    it('Should not end the ICE cycle once stopped', () => {
+      toTest();
+      context._stopIceRestartTimeout();
+      clock.tick(15001);
+      sinon.assert.notCalled(context.onfailed);
+    });
+
+    it('Should replace a running timeout', () => {
+      toTest();
+      clock.tick(10000);
+      toTest();
+      clock.tick(10000);
+      sinon.assert.notCalled(context.onfailed);
+      clock.tick(5001);
+      sinon.assert.calledOnce(context.onfailed);
     });
   });
 
@@ -1735,6 +1936,7 @@ describe('PeerConnection', () => {
       context = {
         _iceState: 'new',
         _stopIceGatheringTimeout: sinon.stub(),
+        _stopIceRestartTimeout: sinon.stub(),
         _log: log,
         onconnected: sinon.stub(),
         onreconnected: sinon.stub(),
@@ -1753,10 +1955,25 @@ describe('PeerConnection', () => {
     it('Should call onconnected', () => {
       context._iceState = 'new';
       context._hasIceGatheringFailures = true;
+      context._isIceRestarting = false;
+      context._isIceRestartPending = true;
       toTest('connected');
       assert(!context._hasIceGatheringFailures);
+      assert(!context._isIceRestartPending);
       sinon.assert.calledWith(context.onconnected, 'Media connection established.');
       sinon.assert.calledOnce(context._stopIceGatheringTimeout);
+      sinon.assert.calledOnce(context._stopIceRestartTimeout);
+    });
+
+    it('Should leave a restart waiting for its answer running when connected', () => {
+      context._iceState = 'disconnected';
+      context._isIceRestarting = true;
+      context._isIceRestartPending = true;
+      toTest('connected');
+      assert(context._isIceRestarting);
+      assert(context._isIceRestartPending);
+      sinon.assert.calledOnce(context.onreconnected);
+      sinon.assert.notCalled(context._stopIceRestartTimeout);
     });
 
     it('Should call ondisconnected', () => {
