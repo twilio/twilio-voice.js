@@ -390,29 +390,22 @@ describe('Late getUserMedia results', function() {
         : new MediaStream()),
       destroyProcessedStream: (stream: MediaStream) => { destroyed.push(stream); return Promise.resolve(); },
     });
-    // The device-lost path does not handle the swap's rejection.
-    const ignoreRejection = (error: Error) => !/no audio tracks/.test(error.message);
-    Cypress.on('uncaught:exception', ignoreRejection);
 
-    try {
-      const call = await incomingCall();
-      const accept = expectEvent('accept', call);
-      call.accept();
-      await waitFor(accept, 15000);
+    const call = await incomingCall();
+    const accept = expectEvent('accept', call);
+    call.accept();
+    await waitFor(accept, 15000);
 
-      call.getLocalStream()!.getAudioTracks()[0].stop();
-      callee.audio!.emit('deviceChange', []);
-      const reacquired = await waitFor(defaultRequests[1], 15000).then(() => defaultRequests[1]);
-      await settle();
-      assert.strictEqual(reacquired.getAudioTracks()[0].readyState, 'ended');
-      assert.strictEqual(destroyed.length, 1);
+    call.getLocalStream()!.getAudioTracks()[0].stop();
+    callee.audio!.emit('deviceChange', []);
+    const reacquired = await waitFor(defaultRequests[1], 15000).then(() => defaultRequests[1]);
+    await settle();
+    assert.strictEqual(reacquired.getAudioTracks()[0].readyState, 'ended');
+    assert.strictEqual(destroyed.length, 1);
 
-      call.disconnect();
-      assert.strictEqual((await defaultRequests[0]).getAudioTracks()[0].readyState, 'ended');
-      assert.strictEqual(destroyed.length, 2);
-    } finally {
-      Cypress.removeListener('uncaught:exception', ignoreRejection);
-    }
+    call.disconnect();
+    assert.strictEqual((await defaultRequests[0]).getAudioTracks()[0].readyState, 'ended');
+    assert.strictEqual(destroyed.length, 2);
   });
 
   it('should keep rejecting connect() when a call accepted while it waits then fails', async () => {
