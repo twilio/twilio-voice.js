@@ -893,6 +893,17 @@ describe('Device', function() {
           sinon.assert.calledWith(pstream.register, { audio: false });
         });
 
+        it('should not re-register on a later stream connected', async () => {
+          await unregisterDevice();
+
+          // After a reconnect, or after updateToken() sends a new `listen`.
+          const spy = device.register = sinon.spy(device.register);
+          pstream.emit('connected', { region: 'EU_IRELAND' });
+          await clock.tickAsync(0);
+
+          sinon.assert.notCalled(spy);
+        });
+
         it('should stop the registration timer', async () => {
           await unregisterDevice();
           sinon.assert.calledOnce(pstream.register);
@@ -1096,6 +1107,21 @@ describe('Device', function() {
           await registerDevice();
 
           const spy = device.register = sinon.spy(device.register);
+          pstream.emit('offline');
+          await clock.tickAsync(0);
+          pstream.emit('connected', { region: 'EU_IRELAND' });
+          await clock.tickAsync(0);
+
+          sinon.assert.calledOnce(spy);
+        });
+
+        it('should attempt a re-register if the stream went offline again before reconnecting', async () => {
+          await registerDevice();
+
+          const spy = device.register = sinon.spy(device.register);
+          pstream.emit('offline');
+          await clock.tickAsync(0);
+          // The reconnect socket closed before the server's `connected`.
           pstream.emit('offline');
           await clock.tickAsync(0);
           pstream.emit('connected', { region: 'EU_IRELAND' });
@@ -2645,6 +2671,30 @@ describe('Device', function() {
         sinon.assert.calledTwice(PStream);
         // The fresh stream is registered exactly once.
         sinon.assert.calledOnce(pstream.register);
+      });
+
+      it('should re-register after BFCache restore if signaling dropped before the page was hidden', async () => {
+        await registerFromScratch();
+        pstream.emit('offline');
+        root.window.dispatchEvent('pagehide', { persisted: true });
+        root.window.dispatchEvent('pageshow', { persisted: true });
+        await driveReregister();
+        assert.equal(device.state, Device.State.Registered);
+      });
+
+      it('should remain unregistered after BFCache restore if unregistered before the page was hidden', async () => {
+        await registerFromScratch();
+        const unregisterPromise = device.unregister();
+        await clock.tickAsync(0);
+        pstream.emit('offline');
+        await unregisterPromise;
+
+        const spy = device.register = sinon.spy(device.register);
+        root.window.dispatchEvent('pagehide', { persisted: true });
+        root.window.dispatchEvent('pageshow', { persisted: true });
+        await clock.tickAsync(0);
+        assert.equal(device.state, Device.State.Unregistered);
+        sinon.assert.notCalled(spy);
       });
 
       it('should remain unregistered after BFCache restore if not previously registered', async () => {

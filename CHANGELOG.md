@@ -1,12 +1,22 @@
 :warning: **Important**: If you are upgrading to version 2.3.0 or later and have firewall rules or network configuration that blocks any unknown traffic by default, you need to update your configuration to allow connections to the new DNS names and IP addresses. Please refer to this [changelog](#230-january-23-2023) for more details.
 
-2.19.2 (December 16, 2026)
-==========================
+2.19.3 (In Progress)
+====================
 
 Bug Fixes
 ---------
 
 - Fixed an [issue](https://github.com/twilio/twilio-voice.js/issues/460) where the SDK's own input device recovery after a device change could raise unhandled promise rejections that the application could not catch, such as `InvalidArgumentError: Device not found: default` or a `getUserMedia` error like `NotReadableError`. These appeared when a microphone was unplugged or replugged, including during a call. A failed recovery is now logged as a warning instead. Thanks @ifabijanovic for reporting this.
+
+- Fixed an issue where a call reconnecting its media could send dozens of ICE restart reinvites in about a second. Twilio then rate limited them with error `31206` and closed the signaling connection, which unregistered the `Device`, and the call failed with error `53405`. This happened when a second ICE restart started before the first was answered: Chrome and Safari report ICE gathering as complete before the new candidates arrive, which the SDK read as a gathering failure, so it restarted again. The SDK now runs one ICE restart at a time, and ends a restart that has not connected within 15 seconds so that the next one can start.
+
+- Fixed an [issue](https://github.com/twilio/twilio-voice.js/issues/496) where a registered `Device` stayed `unregistered` and missed incoming calls after signaling reconnected, if the first reconnect attempt also dropped or the page entered the back/forward cache while signaling was down. A `Device` unregistered with `device.unregister()` also no longer registers again after `device.updateToken()` or a signaling reconnect. Thanks @jingerso for reporting this and proposing the fix.
+
+2.19.2 (December 16, 2026)
+==========================
+
+Bug Fixes
+---------
 
 - Fixed a cause of an [issue](https://github.com/twilio/twilio-voice.js/issues/494) where `tokenWillExpire` was sometimes not emitted for a token passed to `device.updateToken()`, so the token expired with error `20104`. A timer left over from an earlier token, after a signaling reconnect or an earlier `updateToken()` call, could emit a repeated `tokenWillExpire` and cancel the timer for the new token. A new timer now replaces any pending one, and `device.destroy()` clears it.
 
@@ -15,8 +25,6 @@ Bug Fixes
 - Fixed an [issue](https://github.com/twilio/twilio-voice.js/issues/376) where setting the `maxAverageBitrate` option produced a malformed Opus `a=fmtp` line in the SDP, with `;maxaveragebitrate` added after the line's carriage return. Chrome re-serializes the SDP and hid the problem, but WebRTC redirection layers that pass the SDP through as-is, such as Citrix HDX, sent it unchanged, so outgoing calls failed with error `31000` and incoming calls with `31100`. The parameter is now added before the line ending.
 
 - Fixed an issue where no call could start under WebRTC redirection layers such as Citrix HDX, which return no transceivers right after the local track is added. Since 2.15.0, the SDK applied `codecPreferences` to the first transceiver and threw a `TypeError` before the call was placed. When no transceiver is available, the SDK now orders the codecs in the local SDP instead.
-
-- Fixed an issue where a call reconnecting its media could send dozens of ICE restart reinvites in about a second. Twilio then rate limited them with error `31206` and closed the signaling connection, which unregistered the `Device`, and the call failed with error `53405`. This happened when a second ICE restart started before the first was answered: Chrome and Safari report ICE gathering as complete before the new candidates arrive, which the SDK read as a gathering failure, so it restarted again. The SDK now runs one ICE restart at a time, and ends a restart that has not connected within 15 seconds so that the next one can start.
 
 2.19.1 (December 3, 2026)
 =========================
