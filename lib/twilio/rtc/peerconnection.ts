@@ -64,6 +64,7 @@ function PeerConnection(audioHelper, pstream, options) {
   this.stream = null;
   this.sinkIds = new Set(['default']);
   this.outputs = new Map();
+  this._audioOutputUpdate = Promise.resolve();
   this.status = 'connecting';
   // Resolved by close(), so work waiting on the RTCPeerConnection can settle once it's gone.
   this._closed = new Deferred();
@@ -506,17 +507,41 @@ PeerConnection.prototype._stopIceRestartTimeout = function stopIceRestartTimeout
 };
 
 PeerConnection.prototype._updateAudioOutputs = function updateAudioOutputs() {
-  const addedOutputIds = Array.from(this.sinkIds).filter(function(id) {
-    return !this.outputs.has(id);
-  }, this);
+  const run = () => {
+    // Before ontrack there is nothing to play, and play() on an element without a source
+    // never settles, which would hold up every later pass. _onAddTrack runs a pass.
+    if (this.status === 'closed' || !this.pcStream) {
+      return;
+    }
 
-  const removedOutputIds = Array.from(this.outputs.keys()).filter(function(id) {
-    return !this.sinkIds.has(id);
-  }, this);
+    const addedOutputIds = Array.from(this.sinkIds).filter(function(id) {
+      return !this.outputs.has(id);
+    }, this);
 
-  const self = this;
-  const createOutputPromises = addedOutputIds.map(this._createAudioOutput, this);
-  return Promise.all(createOutputPromises).then(() => Promise.all(removedOutputIds.map(self._removeAudioOutput, self)));
+    const removedOutputIds = Array.from(this.outputs.keys()).filter(function(id) {
+      return !this.sinkIds.has(id);
+    }, this);
+
+    const self = this;
+    // Wait for every create, so a failed one does not let the next pass start early.
+    let failure = null;
+    const createOutputPromises = addedOutputIds.map(this._createAudioOutput, this)
+      .map(promise => promise.catch(error => {
+        failure = failure || { error };
+      }));
+    return Promise.all(createOutputPromises).then(() => {
+      if (failure) {
+        throw failure.error;
+      }
+      return Promise.all(removedOutputIds.map(self._removeAudioOutput, self));
+    });
+  };
+
+  // Each pass diffs against the outputs the previous pass left, and a master output
+  // reassignment is not atomic, so passes must not interleave.
+  const result = this._audioOutputUpdate.then(run, run);
+  this._audioOutputUpdate = result;
+  return result;
 };
 
 PeerConnection.prototype._createAudio = function createAudio(arr) {
@@ -533,16 +558,19 @@ PeerConnection.prototype._createAudioOutput = function createAudioOutput(id) {
   }
 
   const audio = this._createAudio();
-  setAudioSource(audio, dest && dest.stream ? dest.stream : this.pcStream, this._audioHelper)
-    .catch(() => this._log.error('Error attaching stream to element (_createAudioOutput).'));
-
   const self = this;
-  return audio.setSinkId(id).then(() => audio.play()).then(() => {
-    self.outputs.set(id, {
-      audio,
-      dest,
+  // play() on an element without a source never settles, which would hold up every later pass.
+  return setAudioSource(audio, dest && dest.stream ? dest.stream : this.pcStream, this._audioHelper)
+    .catch(error => {
+      this._log.error('Error attaching stream to element (_createAudioOutput).');
+      throw error;
+    })
+    .then(() => audio.setSinkId(id)).then(() => audio.play()).then(() => {
+      self.outputs.set(id, {
+        audio,
+        dest,
+      });
     });
-  });
 };
 
 PeerConnection.prototype._removeAudioOutputs = function removeAudioOutputs() {
@@ -594,7 +622,10 @@ PeerConnection.prototype._reassignMasterOutput = function reassignMasterOutput(p
   pc.outputs.delete(masterId);
 
   const self = this;
-  const activeDeviceId = Array.from(pc.outputs.keys())[0];
+  // Prefer an output that is still selected: the same pass may be removing the others.
+  const remainingIds = Array.from(pc.outputs.keys());
+  const selectedIds = remainingIds.filter(id => pc.sinkIds.has(id));
+  const activeDeviceId = selectedIds.length ? selectedIds[0] : remainingIds[0];
   // The audio device key could also be '' on Chrome if no media device permissions are allowed
   const idToReplace = typeof activeDeviceId === 'string' ? activeDeviceId : 'default';
 
@@ -648,7 +679,9 @@ PeerConnection.prototype._onAddTrack = function onAddTrack(pc, stream) {
   }
 
   pc.pcStream = stream;
-  pc._updateAudioOutputs();
+  pc._updateAudioOutputs().catch(error => {
+    pc._log.warn('Unable to update audio outputs after the remote track was added.', error);
+  });
 };
 
 /**

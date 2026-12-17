@@ -12,6 +12,10 @@ Bug Fixes
 
 - Fixed an [issue](https://github.com/twilio/twilio-voice.js/issues/496) where a registered `Device` stayed `unregistered` and missed incoming calls after signaling reconnected, if the first reconnect attempt also dropped or the page entered the back/forward cache while signaling was down. A `Device` unregistered with `device.unregister()` also no longer registers again after `device.updateToken()` or a signaling reconnect. Thanks @jingerso for reporting this and proposing the fix.
 
+- Fixed an [issue](https://github.com/twilio/twilio-voice.js/issues/464) where overlapping speaker device changes during a call, such as calling `speakerDevices.set()` twice in quick succession, could fail with `TypeError: Cannot read properties of undefined (reading 'audio')` or play the call's audio twice through the same device. Changes are now applied one at a time. A single change that removed two speakers, including the one playing the call's audio, could also leave the audio playing on a removed speaker. Thanks @ifabijanovic for reporting this.
+
+- Fixed an issue where the Promise returned by `speakerDevices.set()` never settled when it was called before an outgoing call's audio arrived, or when a remote `AudioProcessor` failed to create its processed stream.
+
 2.19.2 (December 16, 2026)
 ==========================
 

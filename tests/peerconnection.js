@@ -2037,8 +2037,11 @@ describe('PeerConnection', () => {
 
     beforeEach(() => {
       context = {
+        status: 'open',
+        pcStream: {},
         sinkIds: new Set(SINK_IDS),
         outputs: new Set(HAS_IDS),
+        _audioOutputUpdate: Promise.resolve(),
         _createAudioOutput: sinon.stub().returns(Promise.resolve()),
         _removeAudioOutput: sinon.stub().returns(Promise.resolve())
       };
@@ -2108,6 +2111,130 @@ describe('PeerConnection', () => {
         assert.notEqual(aResults.indexOf('g'), -1);
       }).then(done).catch(done);
     });
+
+    describe('when called again before a pass settles', () => {
+      beforeEach(() => {
+        context.sinkIds = new Set(['a']);
+        context.outputs = new Map([['g', {}]]);
+        context._createAudioOutput = sinon.spy(id => new Promise(resolve => setTimeout(resolve))
+          .then(() => context.outputs.set(id, {})));
+        context._removeAudioOutput = sinon.spy(id => {
+          context.outputs.delete(id);
+          return Promise.resolve();
+        });
+      });
+
+      it('Should diff against the outputs the previous pass left', async () => {
+        await Promise.all([toTest(), toTest()]);
+        assert.equal(context._createAudioOutput.callCount, 1);
+        assert.equal(context._removeAudioOutput.callCount, 1);
+        assert.deepStrictEqual(Array.from(context.outputs.keys()), ['a']);
+      });
+
+      it('Should still run when the previous pass rejects', async () => {
+        context._createAudioOutput = sinon.stub().onFirstCall().rejects(ERROR);
+        context._createAudioOutput.callsFake(id => Promise.resolve(context.outputs.set(id, {})));
+        await assert.rejects(toTest(), ERROR);
+        await toTest();
+        assert.equal(context._createAudioOutput.callCount, 2);
+        assert.deepStrictEqual(Array.from(context.outputs.keys()), ['a']);
+      });
+
+      it('Should not start the next pass while a failed pass is still creating outputs', async () => {
+        context.sinkIds = new Set(['a', 'b']);
+        context._createAudioOutput = sinon.spy(id => id === 'a'
+          ? Promise.reject(ERROR)
+          : new Promise(resolve => setTimeout(resolve, 10)).then(() => context.outputs.set(id, {})));
+        const first = toTest();
+        await new Promise(resolve => setImmediate(resolve));
+        context.sinkIds = new Set(['b']);
+        const second = toTest();
+
+        await assert.rejects(first, ERROR);
+        await second;
+        assert.equal(context._createAudioOutput.withArgs('b').callCount, 1);
+        assert.deepStrictEqual(Array.from(context.outputs.keys()), ['b']);
+      });
+
+      it('Should not run before there is a remote stream to play', async () => {
+        context.pcStream = null;
+        await Promise.all([toTest(), toTest()]);
+        assert.equal(context._createAudioOutput.callCount, 0);
+        assert.equal(context._removeAudioOutput.callCount, 0);
+      });
+
+      it('Should not run when the PeerConnection closes first', async () => {
+        const first = toTest();
+        const second = toTest();
+        context.status = 'closed';
+        await Promise.all([first, second]);
+        assert.equal(context._createAudioOutput.callCount, 0);
+        assert.equal(context._removeAudioOutput.callCount, 0);
+      });
+    });
+
+    it('Should move the master output to the last sink set when the second set lands mid-update', async () => {
+      // Each create and setSinkId waits here until released, so the passes overlap by construction.
+      const waiting = [];
+      const wait = () => new Promise(resolve => waiting.push(resolve));
+      const settle = () => new Promise(resolve => setImmediate(resolve));
+      const createOutput = () => ({ audio: { pause: sinon.stub(), setSinkId: sinon.spy(wait) } });
+      const master = createOutput();
+      const pc = Object.assign(Object.create(PeerConnection.prototype), {
+        _audioOutputUpdate: Promise.resolve(),
+        _isSinkSupported: true,
+        _log: log,
+        _masterAudioDeviceId: 'default',
+        outputs: new Map([['default', master]]),
+        pcStream: {},
+        sinkIds: new Set(['default']),
+        status: 'open',
+        version: {},
+      });
+      pc._createAudioOutput = id => wait().then(() => pc.outputs.set(id, createOutput()));
+
+      const first = pc._setSinkIds(['A']);
+      await settle();
+      assert.equal(waiting.length, 1, 'Expected the first pass to be creating its output');
+      const second = pc._setSinkIds(['B']);
+      const done = Promise.all([first, second]);
+      let finished = false;
+      done.then(() => { finished = true; }, () => { finished = true; });
+      for (let step = 0; step < 20 && !finished; step++) {
+        waiting.splice(0).forEach(resolve => resolve());
+        await settle();
+      }
+      assert(finished, 'Expected both passes to settle');
+
+      await done;
+      assert.equal(pc._masterAudioDeviceId, 'B');
+      assert.deepStrictEqual(Array.from(pc.outputs.keys()), ['B']);
+      assert.equal(pc.outputs.get('B'), master);
+    });
+
+    it('Should not move the master output to another output removed in the same pass', async () => {
+      const createOutput = () => ({ audio: { pause: sinon.stub(), setSinkId: sinon.stub().resolves() } });
+      const master = createOutput();
+      const y = createOutput();
+      const pc = Object.assign(Object.create(PeerConnection.prototype), {
+        _audioOutputUpdate: Promise.resolve(),
+        _isSinkSupported: true,
+        _log: log,
+        _masterAudioDeviceId: 'M',
+        outputs: new Map([['M', master], ['X', createOutput()], ['Y', y]]),
+        pcStream: {},
+        sinkIds: new Set(['M', 'X', 'Y']),
+        status: 'open',
+        version: {},
+      });
+
+      await pc._setSinkIds(['Y']);
+
+      assert.equal(pc._masterAudioDeviceId, 'Y');
+      assert.deepStrictEqual(Array.from(pc.outputs.keys()), ['Y']);
+      assert.equal(pc.outputs.get('Y'), master);
+      assert(y.audio.pause.calledOnce);
+    });
   });
 
   context('PeerConnection.prototype._createAudioOutput', () => {
@@ -2130,7 +2257,7 @@ describe('PeerConnection', () => {
       audio = {
         setSinkId: sinon.stub().returns(Promise.resolve()),
         play: sinon.stub(),
-
+        srcObject: null,
       };
       context = {
         outputs: {
@@ -2150,12 +2277,22 @@ describe('PeerConnection', () => {
         _audioHelper: {
           _maybeCreateRemoteProcessedStream: sinon.stub().returns(Promise.resolve(DEST_STREAM))
         },
+        _log: log,
         _mediaStreamSource: {
           connect: sinon.stub()
         },
         _createAudio: sinon.stub().returns(audio)
       };
       toTest = METHOD.bind(context, ID);
+    });
+
+    it('Should reject without playing when the stream cannot be attached', async () => {
+      context._audioHelper._maybeCreateRemoteProcessedStream.returns(Promise.reject(ERROR));
+      await assert.rejects(toTest(), ERROR);
+      assert(log.error.calledOnce);
+      assert.equal(audio.setSinkId.called, false);
+      assert.equal(audio.play.called, false);
+      assert.equal(context.outputs.set.called, false);
     });
 
     it('Should create media stream, connect to it and start playing audio and set outputs when no errors or rejections with window.URL', done => {
@@ -2235,6 +2372,25 @@ describe('PeerConnection', () => {
         assert(audio.setSinkId.calledOnce);
         assert(audio.play.calledOnce);
       }).then(done).catch(done);
+    });
+  });
+
+  context('PeerConnection.prototype._onAddTrack', () => {
+    it('Should log a warning when updating the audio outputs fails', async () => {
+      const error = new Error('update failed');
+      const pc = Object.assign(Object.create(PeerConnection.prototype), {
+        _audioContext: { createMediaStreamSource: sinon.stub().returns({}) },
+        _audioHelper: { _maybeCreateRemoteProcessedStream: stream => Promise.resolve(stream) },
+        _createAudio: () => ({ play: sinon.stub().resolves() }),
+        _log: log,
+        _updateAudioOutputs: sinon.stub().rejects(error),
+        outputs: new Map(),
+      });
+
+      pc._onAddTrack(pc, {});
+      await new Promise(resolve => setImmediate(resolve));
+      assert(log.warn.calledOnce);
+      assert.equal(log.warn.args[0][1], error);
     });
   });
 
@@ -2446,7 +2602,8 @@ describe('PeerConnection', () => {
       };
       pc = {
         _masterAudioDeviceId: 'before',
-        outputs: new Map(OUTPUTS)
+        outputs: new Map(OUTPUTS),
+        sinkIds: new Set(['a', 'b', 'c'])
       };
       pc.outputs.set(MASTER_ID, output);
       context = {
@@ -2484,6 +2641,26 @@ describe('PeerConnection', () => {
         assert.deepStrictEqual(pc._masterAudioDeviceId, 'a');
         assert(output.audio.setSinkId.calledBefore(context._disableOutput));
       }).then(done).catch(done);
+    });
+
+    it('Should skip outputs that are no longer selected', () => {
+      output.audio.setSinkId.returns(Promise.resolve());
+      pc.sinkIds = new Set(['c']);
+      return toTest().then(() => {
+        assert(output.audio.setSinkId.calledWithExactly('c'));
+        assert(context._disableOutput.calledWithExactly(pc, 'c'));
+        assert.deepStrictEqual(pc.outputs.get('c'), output);
+        assert.deepStrictEqual(pc._masterAudioDeviceId, 'c');
+      });
+    });
+
+    it('Should use the first output if none is still selected', () => {
+      output.audio.setSinkId.returns(Promise.resolve());
+      pc.sinkIds = new Set(['z']);
+      return toTest().then(() => {
+        assert(output.audio.setSinkId.calledWithExactly('a'));
+        assert.deepStrictEqual(pc._masterAudioDeviceId, 'a');
+      });
     });
 
     it('Should call setSinkId with \'\' if empty string is first device', done => {
