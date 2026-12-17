@@ -577,7 +577,10 @@ PeerConnection.prototype._reassignMasterOutput = function reassignMasterOutput(p
   pc.outputs.delete(masterId);
 
   const self = this;
-  const activeDeviceId = Array.from(pc.outputs.keys())[0];
+  // Prefer an output that is still selected: the same pass may be removing the others.
+  const remainingIds = Array.from(pc.outputs.keys());
+  const selectedIds = remainingIds.filter(id => pc.sinkIds.has(id));
+  const activeDeviceId = selectedIds.length ? selectedIds[0] : remainingIds[0];
   // The audio device key could also be '' on Chrome if no media device permissions are allowed
   const idToReplace = typeof activeDeviceId === 'string' ? activeDeviceId : 'default';
 

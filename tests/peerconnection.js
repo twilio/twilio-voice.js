@@ -1971,6 +1971,30 @@ describe('PeerConnection', () => {
       assert.deepStrictEqual(Array.from(pc.outputs.keys()), ['B']);
       assert.equal(pc.outputs.get('B'), master);
     });
+
+    it('Should not move the master output to another output removed in the same pass', async () => {
+      const createOutput = () => ({ audio: { pause: sinon.stub(), setSinkId: sinon.stub().resolves() } });
+      const master = createOutput();
+      const y = createOutput();
+      const pc = Object.assign(Object.create(PeerConnection.prototype), {
+        _audioOutputUpdate: Promise.resolve(),
+        _isSinkSupported: true,
+        _log: log,
+        _masterAudioDeviceId: 'M',
+        outputs: new Map([['M', master], ['X', createOutput()], ['Y', y]]),
+        pcStream: {},
+        sinkIds: new Set(['M', 'X', 'Y']),
+        status: 'open',
+        version: {},
+      });
+
+      await pc._setSinkIds(['Y']);
+
+      assert.equal(pc._masterAudioDeviceId, 'Y');
+      assert.deepStrictEqual(Array.from(pc.outputs.keys()), ['Y']);
+      assert.equal(pc.outputs.get('Y'), master);
+      assert(y.audio.pause.calledOnce);
+    });
   });
 
   context('PeerConnection.prototype._createAudioOutput', () => {
@@ -2338,7 +2362,8 @@ describe('PeerConnection', () => {
       };
       pc = {
         _masterAudioDeviceId: 'before',
-        outputs: new Map(OUTPUTS)
+        outputs: new Map(OUTPUTS),
+        sinkIds: new Set(['a', 'b', 'c'])
       };
       pc.outputs.set(MASTER_ID, output);
       context = {
@@ -2376,6 +2401,26 @@ describe('PeerConnection', () => {
         assert.deepStrictEqual(pc._masterAudioDeviceId, 'a');
         assert(output.audio.setSinkId.calledBefore(context._disableOutput));
       }).then(done).catch(done);
+    });
+
+    it('Should skip outputs that are no longer selected', () => {
+      output.audio.setSinkId.returns(Promise.resolve());
+      pc.sinkIds = new Set(['c']);
+      return toTest().then(() => {
+        assert(output.audio.setSinkId.calledWithExactly('c'));
+        assert(context._disableOutput.calledWithExactly(pc, 'c'));
+        assert.deepStrictEqual(pc.outputs.get('c'), output);
+        assert.deepStrictEqual(pc._masterAudioDeviceId, 'c');
+      });
+    });
+
+    it('Should use the first output if none is still selected', () => {
+      output.audio.setSinkId.returns(Promise.resolve());
+      pc.sinkIds = new Set(['z']);
+      return toTest().then(() => {
+        assert(output.audio.setSinkId.calledWithExactly('a'));
+        assert.deepStrictEqual(pc._masterAudioDeviceId, 'a');
+      });
     });
 
     it('Should call setSinkId with \'\' if empty string is first device', done => {
