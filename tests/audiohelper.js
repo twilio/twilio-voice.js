@@ -3,6 +3,7 @@ const sinon = require('sinon');
 const EventTarget = require('./eventtarget');
 const AudioHelper = require('../lib/twilio/audiohelper').default;
 const { AudioProcessorEventObserver } = require('../lib/twilio/audioprocessoreventobserver');
+const Log = require('../lib/twilio/log').default;
 
 function getUserMedia() {
   return Promise.resolve({ id: 'default', getTracks: () => [] });
@@ -10,6 +11,7 @@ function getUserMedia() {
 
 describe('AudioHelper', () => {
   const wait = () => new Promise(res => res());
+  const flush = () => new Promise(resolve => setTimeout(resolve));
   // Opens a default stream and adopts it, as a live call does.
   const openDefaultDevice = async audio => {
     const stream = await audio._openDefaultDeviceWithConstraints();
@@ -196,6 +198,17 @@ describe('AudioHelper', () => {
         audio._destroy();
         mockEventTarget.dispatchEvent({ type: 'change' });
         sinon.assert.calledOnce(enumerateDevices);
+      });
+
+      it('should log a failure to update the devices after a permission change', async () => {
+        const error = new Error('enumerateDevices failed');
+        audio = new AudioHelper(onActiveOutputsChanged, onActiveInputChanged, { enumerateDevices });
+        await wait();
+        const warn = sinon.stub(audio._log, 'warn');
+        enumerateDevices.rejects(error);
+        mockEventTarget.dispatchEvent({ type: 'change' });
+        await flush();
+        sinon.assert.calledWithExactly(warn, sinon.match.string, error);
       });
 
       it('should not update list of devices if navigator permissions is undefined', async () => {
@@ -1242,7 +1255,7 @@ describe('AudioHelper', () => {
           beforeEach(() => {
             clock = sinon.useFakeTimers();
             audio.availableInputDevices.set('default', {});
-            audio._setInputDevice = sinon.stub();
+            audio._setInputDevice = sinon.stub().resolves();
             availableDevices[2].label = 'abc';
           });
 
@@ -1262,6 +1275,20 @@ describe('AudioHelper', () => {
               audio._inputDevice = { deviceId: 'default' };
               handlers.get('devicechange')();
             });
+          });
+
+          it('should log a failure to refresh the default input device', async () => {
+            const error = new Error('getUserMedia failed');
+            const warn = sinon.stub(audio._log, 'warn');
+            audio._setInputDevice = sinon.stub().rejects(error);
+            audio._inputDevice = { deviceId: 'default' };
+            const deviceChange = new Promise(resolve => audio.once('deviceChange', resolve));
+            handlers.get('devicechange')();
+            await deviceChange;
+            clock.tick(1);
+            await wait();
+            await wait();
+            sinon.assert.calledWithExactly(warn, sinon.match.string, error);
           });
 
           context('and the input device was not selected manually (uses default)', () => {
@@ -1290,6 +1317,65 @@ describe('AudioHelper', () => {
         }).then(result => {
           assert.deepEqual(result, []);
         })));
+      });
+    });
+
+    describe('input device recovery failures', () => {
+      const error = new Error('recovery failed');
+
+      it('should log a failure to set the input device after losing the active input', async () => {
+        await flush();
+        const warn = sinon.stub(audio._log, 'warn');
+        audio._inputDevice = deviceInput;
+        audio.setInputDevice = sinon.stub().rejects(error);
+        assert.strictEqual(audio._removeLostInput(deviceInput), true);
+        await flush();
+        sinon.assert.calledOnceWithExactly(audio.setInputDevice, deviceInput.deviceId);
+        sinon.assert.calledWithExactly(warn, sinon.match.string, error);
+      });
+
+      it('should log a failure to update the devices after a devicechange', async () => {
+        await flush();
+        const warn = sinon.stub(audio._log, 'warn');
+        audio._enumerateDevices = sinon.stub().rejects(error);
+        handlers.get('devicechange')();
+        await flush();
+        sinon.assert.calledWithExactly(warn, sinon.match.string, error);
+      });
+
+      it('should not swallow an error thrown by a deviceChange listener', async () => {
+        await flush();
+        const listenerError = new Error('listener failed');
+        const unhandled = [];
+        const onUnhandled = reason => unhandled.push(reason);
+        process.on('unhandledRejection', onUnhandled);
+        try {
+          const warn = sinon.stub(audio._log, 'warn');
+          audio.on('deviceChange', () => { throw listenerError; });
+          availableDevices.splice(1, 1);
+          handlers.get('devicechange')();
+          await flush();
+          assert.deepStrictEqual(Array.from(new Set(unhandled)), [listenerError]);
+          sinon.assert.neverCalledWith(warn, sinon.match.string, listenerError);
+        } finally {
+          process.removeListener('unhandledRejection', onUnhandled);
+        }
+      });
+
+      it('should log a failure of the first device enumeration', async () => {
+        const warn = sinon.stub(Log.prototype, 'warn');
+        try {
+          audio = new AudioHelper(onActiveOutputsChanged, onActiveInputChanged, {
+            enumerateDevices: sinon.stub().rejects(error),
+            getUserMedia,
+            mediaDevices,
+            setSinkId: () => {},
+          });
+          await flush();
+          sinon.assert.calledWithExactly(warn, sinon.match.string, error);
+        } finally {
+          warn.restore();
+        }
       });
     });
 
