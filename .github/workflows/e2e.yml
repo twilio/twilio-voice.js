@@ -5,6 +5,15 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      upload-test-results:
+        description: Upload the e2e JUnit results to Datadog.
+        type: boolean
+        default: false
+    secrets:
+      DATADOG_API_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -83,6 +92,24 @@ jobs:
           VENDOR_URL: ${{ vars.VENDOR_URL }}
           VENDOR_AUDIENCE: ${{ vars.VENDOR_URL }}
         run: npm run test:integration -- --browser /usr/local/bin/firefox
+
+      - name: Upload test results to Datadog
+        if: ${{ !cancelled() && inputs.upload-test-results }}
+        # A Datadog problem must not fail the e2e result.
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          DD_API_KEY: ${{ secrets.DATADOG_API_KEY }}
+          DD_SITE: datadoghq.com
+        # Datadog's flaky-test detection splits runs by runtime.*, not by browser.
+        run: >-
+          ./node_modules/.bin/datadog-ci junit upload
+          --service voice-js-integration-tests
+          --tags browser:${{ matrix.browser }}
+          --tags bver:${{ matrix.bver }}
+          --tags runtime.name:${{ matrix.browser }}
+          --tags runtime.version:${{ matrix.bver }}
+          reports
 
   # The reconnection suite cuts its browser container off the network mid-call,
   # so it runs in a sibling container instead of a job `container:`, whose
