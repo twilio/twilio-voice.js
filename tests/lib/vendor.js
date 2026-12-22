@@ -8,8 +8,8 @@
  * @returns {Promise<*>} the parsed JSON response body
  */
 async function callVendor(action, params) {
-  const proxyUrl = Cypress.env('VENDOR_PROXY_URL');
-  const proxySecret = Cypress.env('VENDOR_PROXY_SECRET');
+  const proxyUrl = Cypress.expose('VENDOR_PROXY_URL');
+  const proxySecret = Cypress.expose('VENDOR_PROXY_SECRET');
 
   if (!proxyUrl) {
     throw new Error('callVendor: VENDOR_PROXY_URL is not set');

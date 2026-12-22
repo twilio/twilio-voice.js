@@ -37,8 +37,8 @@ import { expectEvent } from '../../tests/lib/util';
 // none of a test's requests, which then reached the real gateway), so faults
 // could not be applied reliably.
 
-const chunderw: string | undefined = Cypress.env('DEVICE_CHUNDERW');
-const eventgw: string | undefined = Cypress.env('DEVICE_EVENTGW');
+const chunderw: string | undefined = Cypress.expose('DEVICE_CHUNDERW');
+const eventgw: string | undefined = Cypress.expose('DEVICE_EVENTGW');
 // Only the overrides that are set are passed, so the SDK defaults apply otherwise.
 const hostOptions = { ...(chunderw ? { chunderw } : {}), ...(eventgw ? { eventgw } : {}) };
 

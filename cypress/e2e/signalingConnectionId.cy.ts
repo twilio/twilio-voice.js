@@ -22,8 +22,8 @@ import { expectEvent } from '../../tests/lib/util';
 // Insights posts are observed by wrapping the publisher's `_request.post` and
 // calling through, so real posts still reach eventgw.
 
-const chunderw: string | undefined = Cypress.env('DEVICE_CHUNDERW');
-const eventgw: string | undefined = Cypress.env('DEVICE_EVENTGW');
+const chunderw: string | undefined = Cypress.expose('DEVICE_CHUNDERW');
+const eventgw: string | undefined = Cypress.expose('DEVICE_EVENTGW');
 // Only the overrides that are set are passed, so the SDK defaults apply otherwise.
 const hostOptions = { ...(chunderw ? { chunderw } : {}), ...(eventgw ? { eventgw } : {}) };
 

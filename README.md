@@ -157,6 +157,8 @@ npm run test:integration:firefox
 BROWSER=chrome BVER=stable docker compose -f tests/docker/docker-compose.yml run --rm networkTests
 ```
 
+The first run builds the container with the current browser, which needs Docker Compose 2.17 or later. To update the browser later, run `docker compose -f tests/docker/docker-compose.yml build --no-cache networkTests`.
+
 Content Security Policy (CSP)
 ----------------------------
 
