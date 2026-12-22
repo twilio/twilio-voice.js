@@ -84,7 +84,7 @@
     "browserify": "16.5.0",
     "buffer": "5.4.3",
     "cors": "2.8.5",
-    "cypress": "14.4.0",
+    "cypress": "16.6.0",
     "cypress-multi-reporters": "2.0.5",
     "dotenv": "16.6.1",
     "envify": "4.1.0",

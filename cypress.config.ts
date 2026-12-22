@@ -25,9 +25,16 @@ module.exports = defineConfig({
         },
       });
 
+      // Specs read these with Cypress.expose(). CYPRESS_* variables only reach
+      // config.env, so the gateway overrides are copied across.
       const vendorProxy = new VendorProxy();
-      config.env.VENDOR_PROXY_URL = await vendorProxy.start();
-      config.env.VENDOR_PROXY_SECRET = vendorProxy.secret;
+      config.expose = {
+        ...config.expose,
+        DEVICE_CHUNDERW: config.env.DEVICE_CHUNDERW,
+        DEVICE_EVENTGW: config.env.DEVICE_EVENTGW,
+        VENDOR_PROXY_URL: await vendorProxy.start(),
+        VENDOR_PROXY_SECRET: vendorProxy.secret,
+      };
       on('after:run', () => vendorProxy.stop());
 
       return config;

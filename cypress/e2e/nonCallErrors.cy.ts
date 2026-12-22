@@ -24,8 +24,8 @@ import { generateAccessToken } from '../../tests/lib/token';
 // A call-through wrapper around window.fetch records each EndpointEvents post
 // body and its HTTP status. Request headers (the access token) are not read.
 
-const chunderw: string | undefined = Cypress.env('DEVICE_CHUNDERW');
-const eventgw: string | undefined = Cypress.env('DEVICE_EVENTGW');
+const chunderw: string | undefined = Cypress.expose('DEVICE_CHUNDERW');
+const eventgw: string | undefined = Cypress.expose('DEVICE_EVENTGW');
 // Only the overrides that are set are passed, so the SDK defaults apply otherwise.
 const hostOptions = { ...(chunderw ? { chunderw } : {}), ...(eventgw ? { eventgw } : {}) };
 // The gateway the pre-`connected` tests set: the override, or the SDK default
