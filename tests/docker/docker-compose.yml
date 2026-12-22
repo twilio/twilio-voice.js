@@ -5,11 +5,23 @@
 #
 #   BROWSER=chrome BVER=stable docker compose -f tests/docker/docker-compose.yml run networkTests
 #
+# The first run builds the image from ./Dockerfile. Docker caches the browser
+# install, so rebuild with `build --no-cache networkTests` to update it.
+#
 # Use the `bash` service for an interactive shell in the same container.
 services:
   defaults: &defaults
     user: root
-    image: twilio/twilio-video-browsers:${BROWSER:-chrome}-${BVER:-stable}
+    image: voice-js-network-${BROWSER:-chrome}-${BVER:-stable}
+    build:
+      context: .
+      additional_contexts:
+        scripts: ../../scripts
+      args:
+        BROWSER: ${BROWSER:-chrome}
+        BVER: ${BVER:-stable}
+    # Chrome has no Linux arm64 build.
+    platform: linux/amd64
     working_dir: /opt/app
     # The proxy blocks media ports with iptables and moves the container
     # between docker networks.
@@ -42,7 +54,7 @@ services:
       - "${NPMRC_FILE:-/dev/null}:/root/.npmrc:ro"
   networkTests:
     <<: *runtimeDefaults
-    command: bash -c "npm ci && npm run build:constants && ./node_modules/.bin/cypress install && npm run test:network"
+    command: bash -c "dbus-daemon --system --fork && npm ci && npm run build:constants && ./node_modules/.bin/cypress install && npm run test:network"
   bash:
     <<: *runtimeDefaults
     command: bash

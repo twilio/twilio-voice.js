@@ -18,10 +18,9 @@ jobs:
     name: e2e (${{ matrix.browser }}, ${{ matrix.bver }})
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest-large
-    container:
-      image: twilio/twilio-video-browsers:${{ matrix.browser }}-${{ matrix.bver }}
     env:
-      DISPLAY: ':99'
+      BROWSER: ${{ matrix.browser }}
+      BVER: ${{ matrix.bver }}
     permissions:
       contents: read
       id-token: write
@@ -53,36 +52,26 @@ jobs:
       - name: Build constants
         run: npm run build:constants
 
-      # Container jobs skip the image's own ENTRYPOINT that normally starts these.
-      - name: Start Xvfb and dbus
+      # The runner image has its own stable Chrome and Firefox, so Cypress gets
+      # the path of the browser installed here. Cypress starts its own Xvfb.
+      - name: Install browser
         shell: bash
         run: |
           set -euo pipefail
-          sudo dbus-daemon --system --fork
-          Xvfb $DISPLAY -screen 0 1280x1024x24 &
-          xvfb_pid=$!
-          socket="/tmp/.X11-unix/X${DISPLAY#:}"
-          for _ in $(seq 1 50); do
-            [ -e "$socket" ] && break
-            kill -0 "$xvfb_pid" 2>/dev/null || { echo "Xvfb exited during startup"; exit 1; }
-            sleep 0.2
-          done
-          [ -e "$socket" ] || { echo "Xvfb did not create display $DISPLAY within 10s"; exit 1; }
+          sudo ./scripts/install-browser.sh "$BROWSER" "$BVER"
+          if [ "$BROWSER" = chrome ]; then
+            bin="/usr/bin/google-chrome-$BVER"
+          else
+            bin=/opt/firefox/firefox
+          fi
+          echo "BROWSER_BIN=$bin" >> "$GITHUB_ENV"
+          "$bin" --version
 
-      - name: Run e2e integration tests (chrome)
-        if: matrix.browser == 'chrome'
+      - name: Run e2e integration tests
         env:
           VENDOR_URL: ${{ vars.VENDOR_URL }}
           VENDOR_AUDIENCE: ${{ vars.VENDOR_URL }}
-        run: npm run test:integration:chrome
-
-      # Cypress can't auto-detect Firefox's beta/nightly builds by name.
-      - name: Run e2e integration tests (firefox)
-        if: matrix.browser == 'firefox'
-        env:
-          VENDOR_URL: ${{ vars.VENDOR_URL }}
-          VENDOR_AUDIENCE: ${{ vars.VENDOR_URL }}
-        run: npm run test:integration -- --browser /usr/local/bin/firefox
+        run: npm run test:integration -- --browser "$BROWSER_BIN"
 
   # The reconnection suite cuts its browser container off the network mid-call,
   # so it runs in a sibling container instead of a job `container:`, whose
@@ -107,6 +96,13 @@ jobs:
         uses: ./.github/actions/artifactory-oidc
         with:
           artifactory_url: ${{ vars.ARTIFACTORY_URL }}
+
+      # Prints the browser version it installs.
+      - name: Build browser container
+        env:
+          BROWSER: ${{ matrix.browser }}
+          BVER: ${{ matrix.bver }}
+        run: docker compose --progress plain -f tests/docker/docker-compose.yml build networkTests
 
       - name: Run network reconnection tests
         env:
